@@ -1,4 +1,5 @@
 import "../components/miwifi-status-data.js?v=__MIWIFI_VERSION__";
+import "../components/miwifi-router-specific.js?v=__MIWIFI_VERSION__";
 import { html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
 import { getMainRouterMac, formatSignal, logToBackend } from "./utils.js?v=__MIWIFI_VERSION__";
 import { localize } from "../translations/localize.js?v=__MIWIFI_VERSION__";
@@ -228,5 +229,6 @@ export async function renderStatus(hass) {
       items: countItems(readDeviceCounts(node._macNorm)),
     })),
   ];
-  return html`<miwifi-status-data .sections=${sections}></miwifi-status-data>`;
+  return html`<miwifi-status-data .sections=${sections}></miwifi-status-data>
+    <miwifi-router-specific .hass=${hass}></miwifi-router-specific>`;
 }
