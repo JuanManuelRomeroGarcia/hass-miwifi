@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Keep a recently seen client's tracker and registry links on its current Mesh node when a related node reports the same client without an explicit parent. Explicit serving-node reports still allow immediate roaming.
-
 ## 3.13.4 — 2026-11-07
 
 - Remove the forced full-page reload on WebSocket disconnection in the MiWiFi panel. Home Assistant can reconnect without discarding unsaved form state; retain periodic refresh behavior (#391).
