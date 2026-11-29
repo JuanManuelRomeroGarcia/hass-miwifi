@@ -219,24 +219,28 @@ def schedule_auto_purge(hass: HomeAssistant, entry: ConfigEntry, kickoff: bool =
 
         # 2) Llamar al servicio de purga (ejecución normal programada)
         #
-        # This runs unattended with apply=True and nobody reads a preview first,
-        # so it takes the conservative end of every option the manual call
-        # leaves open:
+        # This runs unattended with apply=True and nobody reads a preview first.
+        # Keep the existing randomized-only policy unless the administrator
+        # explicitly opts in to stable-MAC cleanup in global settings. A stable
+        # MAC can return, and its tracker may carry history worth preserving.
         #
-        # - only_randomized: a stable MAC belongs to a device that can come back,
-        #   and its tracker carries history worth keeping. A randomised MAC that
-        #   goes away never returns under the same address, which is what makes
-        #   it safe to collect automatically.
-        # - include_orphans_without_age: an unknown age is a question, not an
-        #   answer. A restart leaves every tracker the integration did not
-        #   recreate undatable - including clients that are connected - so
-        #   deleting on "don't know" deletes live devices once a week.
-        #
-        # A user who wants the wider sweep still has the manual service, where a
-        # dry run is one click away.
+        # Never purge clients with unknown activity age unattended: a restart
+        # can leave restored trackers undatable even while a Mesh node still
+        # serves them. The manual service can preview these cases separately.
+        policy = await _load(hass)
+        try:
+            inactive_days = int(policy.get("inactive_days", every_days))
+        except (TypeError, ValueError):
+            inactive_days = every_days
+        if not 1 <= inactive_days <= 3650:
+            inactive_days = max(1, min(3650, every_days))
+        only_randomized = policy.get("only_randomized", True)
+        if not isinstance(only_randomized, bool):
+            only_randomized = True
+
         params = {
-            "days": int(every_days),
-            "only_randomized": True,
+            "days": inactive_days,
+            "only_randomized": only_randomized,
             "include_orphans": True,
             "include_orphans_without_age": False,
             "verbose": False,

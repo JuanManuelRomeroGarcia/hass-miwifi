@@ -106,3 +106,75 @@ async def test_purge_counts_device_removed_by_signal_handler(hass):
     assert result["devices"] == 1
     assert devices.async_get(device.id) is None
     assert registry.async_get(tracker.entity_id) is None
+
+async def test_preview_counts_tracker_only_device_that_apply_removes(hass):
+    """Preview counts devices emptied by deleting their last tracker."""
+
+    entry = MockConfigEntry(domain="miwifi")
+    entry.add_to_hass(hass)
+    mac = "00:11:22:33:44:55"
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("miwifi", mac.lower())}
+    )
+    registry = er.async_get(hass)
+    tracker = registry.async_get_or_create(
+        "device_tracker", "miwifi", f"miwifi-{mac.lower()}",
+        config_entry=entry, device_id=device.id,
+    )
+    old = (datetime.datetime.now() - datetime.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S")
+    hass.states.async_set(
+        tracker.entity_id, "not_home", {"mac": mac, "last_activity": old}
+    )
+    data = {"days": 1, "only_randomized": False, "include_orphans": True,
+            "include_orphans_without_age": False, "verbose": False, "apply": False}
+    notifier = SimpleNamespace(get_translations=AsyncMock(return_value={}), notify=AsyncMock())
+    with (
+        patch("custom_components.miwifi.services.async_get_integrations", return_value={}),
+        patch("custom_components.miwifi.services.MiWiFiNotifier", return_value=notifier),
+    ):
+        service = MiWifiPurgeInactiveDevicesServiceCall(hass)
+        preview = await service.async_call_service(SimpleNamespace(data=data))
+        assert (preview["entities"], preview["devices"]) == (1, 1)
+        assert registry.async_get(tracker.entity_id) is not None
+        assert devices.async_get(device.id) is not None
+
+        data["apply"] = True
+        applied = await service.async_call_service(SimpleNamespace(data=data))
+        assert (applied["entities"], applied["devices"]) == (1, 1)
+        assert registry.async_get(tracker.entity_id) is None
+        assert devices.async_get(device.id) is None
+
+
+async def test_home_tracker_is_protected_even_with_stale_last_activity(hass):
+    """A stale timestamp cannot override a live tracker state."""
+
+    entry = MockConfigEntry(domain="miwifi")
+    entry.add_to_hass(hass)
+    mac = "00:11:22:33:44:55"
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("miwifi", mac.lower())}
+    )
+    registry = er.async_get(hass)
+    tracker = registry.async_get_or_create(
+        "device_tracker", "miwifi", f"miwifi-{mac.lower()}",
+        config_entry=entry, device_id=device.id,
+    )
+    old = (datetime.datetime.now() - datetime.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%S")
+    hass.states.async_set(tracker.entity_id, "home", {"mac": mac, "last_activity": old})
+    data = {"days": 1, "only_randomized": False, "include_orphans": True,
+            "include_orphans_without_age": False, "verbose": False, "apply": False}
+    notifier = SimpleNamespace(get_translations=AsyncMock(return_value={}), notify=AsyncMock())
+    with (
+        patch("custom_components.miwifi.services.async_get_integrations", return_value={}),
+        patch("custom_components.miwifi.services.MiWiFiNotifier", return_value=notifier),
+    ):
+        service = MiWifiPurgeInactiveDevicesServiceCall(hass)
+        preview = await service.async_call_service(SimpleNamespace(data=data))
+        assert (preview["entities"], preview["devices"]) == (0, 0)
+        data["apply"] = True
+        applied = await service.async_call_service(SimpleNamespace(data=data))
+        assert (applied["entities"], applied["devices"]) == (0, 0)
+        assert registry.async_get(tracker.entity_id) is not None
+        assert devices.async_get(device.id) is not None

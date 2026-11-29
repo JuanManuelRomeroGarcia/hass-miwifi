@@ -22,6 +22,8 @@ from custom_components.miwifi.const import (
     CONF_ACTIVITY_DAYS,
     CONF_AUTO_PURGE_AT,
     CONF_AUTO_PURGE_EVERY_DAYS,
+    CONF_AUTO_PURGE_INACTIVE_DAYS,
+    CONF_AUTO_PURGE_ONLY_RANDOMIZED,
     CONF_DEVICE_SENSORS_GLOBAL,
     CONF_ENABLE_DEVICE_SENSORS,
     CONF_ENABLE_PANEL,
@@ -229,9 +231,43 @@ async def test_global_save_keeps_log_level_and_purge_in_their_stores(
     assert node.options == {CONF_ENABLE_DEVICE_SENSORS: True}
     assert await get_global_log_level(hass) == "warning"
     assert await get_global_panel_state(hass) is False
-    assert await get_global_auto_purge(hass) == {"every_days": 3, "at": "01:30"}
+    assert await get_global_auto_purge(hass) == {
+        "every_days": 3, "at": "01:30", "inactive_days": 7, "only_randomized": True,
+    }
     # The node's legacy vote no longer counts once the setting is saved.
     assert not get_mesh_device_sensors_enabled(hass)
+
+
+async def test_auto_purge_policy_is_independent_of_schedule(hass: HomeAssistant) -> None:
+    """Stable-MAC removal is explicit; changing cadence preserves the policy."""
+
+    entry = _entry(hass)
+    await _save_global(
+        hass, entry, **{
+            CONF_AUTO_PURGE_EVERY_DAYS: 7,
+            CONF_AUTO_PURGE_INACTIVE_DAYS: 1,
+            CONF_AUTO_PURGE_ONLY_RANDOMIZED: False,
+        }
+    )
+    config = await get_global_auto_purge(hass)
+    assert config["every_days"] == 7
+    assert config["inactive_days"] == 1
+    assert config["only_randomized"] is False
+
+    await _save_global(hass, entry, **{CONF_AUTO_PURGE_EVERY_DAYS: 3})
+    config = await get_global_auto_purge(hass)
+    assert config["every_days"] == 3
+    assert config["inactive_days"] == 1
+    assert config["only_randomized"] is False
+
+
+async def test_existing_schedule_migrates_conservatively(hass: HomeAssistant) -> None:
+    """An old three-day schedule initially retains its three-day cutoff."""
+
+    await helper._auto_purge_store(hass).async_save({"every_days": 3, "at": "01:00"})
+    config = await get_global_auto_purge(hass)
+    assert config["inactive_days"] == 3
+    assert config["only_randomized"] is True
 
 
 @pytest.fixture

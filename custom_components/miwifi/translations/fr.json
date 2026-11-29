@@ -70,6 +70,8 @@
           "log_level": "Niveau de log (global)",
           "auto_purge_every_days": "Purge automatique tous les X jours (0 = désactivé) [PRO]",
           "auto_purge_at": "Heure de purge automatique (HH:MM) [PRO]",
+          "auto_purge_inactive_days": "Inactivité minimale avant la purge automatique (jours) [PRO]",
+          "auto_purge_only_randomized": "Purge automatique : uniquement les MAC aléatoires [PRO]",
           "enable_device_sensors": "Créer des capteurs pour les appareils (clients)"
         }
       },

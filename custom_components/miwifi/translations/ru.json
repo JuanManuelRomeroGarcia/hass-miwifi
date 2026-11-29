@@ -70,6 +70,8 @@
           "log_level": "Уровень логов (глобальный)",
           "auto_purge_every_days": "Автo-очистка каждые X дней (0 = выкл.) [PRO]",
           "auto_purge_at": "Время авто-очистки (HH:MM) [PRO]",
+          "auto_purge_inactive_days": "Минимальное время неактивности до автоочистки (дни) [PRO]",
+          "auto_purge_only_randomized": "Автоочистка: только случайные MAC-адреса [PRO]",
           "enable_device_sensors": "Создать сенсоры устройств (клиенты)"
         }
       },

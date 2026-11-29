@@ -70,6 +70,8 @@
           "log_level": "Log-Level (global)",
           "auto_purge_every_days": "Automatische Bereinigung alle X Tage (0 = deaktiviert) [PRO]",
           "auto_purge_at": "Zeit für automatische Bereinigung (HH:MM) [PRO]",
+          "auto_purge_inactive_days": "Mindestinaktivität vor automatischer Bereinigung (Tage) [PRO]",
+          "auto_purge_only_randomized": "Automatische Bereinigung: nur zufällige MAC-Adressen [PRO]",
           "enable_device_sensors": "Gerätesensoren erstellen (Clients)"
         }
       },
