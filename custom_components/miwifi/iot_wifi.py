@@ -10,6 +10,9 @@ import secrets
 from .const import DOMAIN, UPDATER
 from .exceptions import LuciError
 
+# No physical IoT save has been validated. Keep this disabled until reviewed.
+IOT_WRITES_VALIDATED = False
+
 
 class IotError(Exception):
     """A public error code without router data or credentials."""
@@ -80,7 +83,7 @@ class IotManager:
             self.snapshot = deepcopy(current)
         return {"entry_id": self.entry_id, "revision": self.revision,
                 "enabled": current["enabled"],
-                "writable": all(b["encryption"] == "psk2" for b in current["bands"]),
+                "writable": IOT_WRITES_VALIDATED and all(b["encryption"] == "psk2" for b in current["bands"]),
                 "bands": [{"ssid": b["ssid"], "encryption": b["encryption"],
                            "has_password": bool(b["password"]), "password": b["password"]}
                           for b in current["bands"]]}
@@ -90,6 +93,8 @@ class IotManager:
             return self._public(await self._read())
 
     async def write(self, revision, enabled, bands):
+        if not IOT_WRITES_VALIDATED:
+            raise IotError("unsupported")
         async with self.lock:
             if not self.snapshot or revision != self.revision:
                 raise IotError("stale")

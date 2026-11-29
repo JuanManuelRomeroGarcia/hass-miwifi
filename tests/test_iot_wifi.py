@@ -10,11 +10,13 @@ from homeassistant.components import websocket_api
 from custom_components.miwifi.const import DOMAIN, UPDATER
 from custom_components.miwifi.iot_wifi import IotError, manager
 from custom_components.miwifi.luci import LuciClient
-from custom_components.miwifi import ws_api
+from custom_components.miwifi import iot_wifi, ws_api
 
 
 @pytest.fixture
-def iot(hass):
+def iot(hass, monkeypatch):
+    # Exercise the guarded trial implementation with simulated routers only.
+    monkeypatch.setattr(iot_wifi, "IOT_WRITES_VALIDATED", True)
     payload = {"code": 0, "advanceInfo": {"enable": 1, "wifi5mode": 1}, "basicInfo": [
         {"ssid": "IoT &amp; 2G", "ssidHtmlEncode": 1, "encryption": "psk2", "password": "kept-key-2g"},
         {"ssid": "IoT 5G", "ssidHtmlEncode": 1, "encryption": "psk2", "password": "kept-key-5g"},

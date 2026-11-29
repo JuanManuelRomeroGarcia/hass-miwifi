@@ -65,6 +65,15 @@ stale._edit(0, "ssid", "Changed");
 stale.routerMac = "router-c";
 await stale._save();
 assert.equal(staleCalls, 1);
+// The actual server reports unvalidated IoT writes as unavailable.
+const readOnly = new context.Panel();
+readOnly.routerMac = "router-a";
+let readOnlyWrites = 0;
+readOnly.hass = {user: {is_admin: true}, callWS: async () => { readOnlyWrites++; }};
+readOnly._accept({...snapshot, writable: false});
+readOnly._edit(0, "ssid", "Changed");
+await readOnly._save();
+assert.equal(readOnlyWrites, 0);
 for (const lang of ["en", "es", "de", "fr", "pt-BR", "ru", "tr", "zh-Hans"]) {
   const t = JSON.parse(fs.readFileSync(`custom_components/miwifi/www/translations/${lang}.json`, "utf8"));
   for (const key of ["title", "hint", "error", "saved", "unsupported", "stale", "unverified", "invalid", "show_password", "hide_password"]) assert.ok(t[`iot_${key}`]);
