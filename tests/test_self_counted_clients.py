@@ -14,10 +14,11 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
-from datetime import datetime
+from datetime import datetime, timezone
 import importlib
 from pathlib import Path
 import sys
+import time
 from time import monotonic
 from types import ModuleType
 import unittest
@@ -59,6 +60,7 @@ UPDATER_METHODS = {
     "_leaf_entry_from_other_nodes",
     "_async_apply_leaf_client_count",
     "_has_recent_parent_census",
+    "_retain_mesh_owner",
 }
 
 MAIN_IP, LEAF_IP = "192.0.2.1", "192.0.2.2"
@@ -78,16 +80,36 @@ def _exec(node, filename, namespace):
 
 
 def load_updater(integrations):
-    """Return LuciUpdater with only the counter paths, and its namespace."""
+    """Return LuciUpdater with only the methods used by the counter paths."""
+
+    helper = ModuleType(f"{_package.__name__}.helper")
+    helper.__dict__.update(
+        datetime=datetime,
+        dt_util=Mock(get_default_time_zone=lambda: datetime.now().astimezone().tzinfo),
+        time=time,
+    )
+    for item in _parse("helper.py").body:
+        if (
+            isinstance(item, ast.FunctionDef)
+            and item.name in {"_system_timestamp", "parse_last_activity"}
+        ) or (
+            isinstance(item, ast.AnnAssign)
+            and isinstance(item.target, ast.Name)
+            and item.target.id == "LAST_ACTIVITY_CLOCK_SLACK"
+        ):
+            _exec(item, "helper.py", helper.__dict__)
+    sys.modules[helper.__name__] = helper
 
     namespace = {name: getattr(const, name) for name in dir(const) if name.isupper()}
     namespace |= {
+        "__package__": _package.__name__,
         "asyncio": Mock(sleep=AsyncMock()),
         "contextlib": contextlib,
         "datetime": datetime,
         # Home Assistant's local time, for the last activity: the system's here.
         "dt_util": Mock(now=datetime.now),
         "monotonic": monotonic,
+        "utcnow": lambda: datetime.now(timezone.utc),
         "Connection": Connection,
         "DeviceAction": DeviceAction,
         "Mode": Mode,

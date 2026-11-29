@@ -666,6 +666,7 @@ class ClientValuesWithoutDataTests(unittest.TestCase):
         env['REPEATER_SKIP_ATTRS'] = eval(compile(ast.Expression(skip_attrs.value), 'updater.py', 'eval'), env)
         cls = load_class('updater.py', 'LuciUpdater', env, {'_build_device', '_mass_update_device'})
         self.updater = cls.__new__(cls)
+        self.updater.hass = SimpleNamespace(data={})
         self.updater._resolve_connection = lambda device: None
         self.updater.data = {'mac': '00:00:00:00:00:01'}
         self.updater.devices = {}
