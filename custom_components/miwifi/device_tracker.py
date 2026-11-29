@@ -588,8 +588,18 @@ async def async_setup_entry(
         hass.async_create_task(_notify())
 
 
-    # Initial fill
+    # Do not let a local observation override the live mesh snapshot on setup.
+    cache = hass.data[DOMAIN].get("devices_cache", {})
     for device in updater.devices.values():
+        mac = str(device.get(ATTR_TRACKER_MAC, "")).strip().upper()
+        current = cache.get(mac)
+        if (
+            current
+            and not current.get(ATTR_TRACKER_IS_RESTORED)
+            and (owner := current.get(ATTR_TRACKER_UPDATER_ENTRY_ID))
+            and owner != config_entry.entry_id
+        ):
+            continue
         add_device(device)
 
     # Dispatcher hook
