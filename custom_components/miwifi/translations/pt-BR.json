@@ -64,14 +64,14 @@
       },
       "global_settings": {
         "title": "Configurações globais da rede mesh",
-        "description": "Configurações globais da rede mesh MiWiFi, aplicáveis a todos os dispositivos mesh.",
+        "description": "Configurações globais da rede MiWiFi. A limpeza automática de todos os MACs está temporariamente indisponível; uma seleção existente permanece pausada. Ative apenas MACs aleatórios para retomar.",
         "data": {
           "enable_panel": "Ativar painel de controle",
           "log_level": "Nível de log (global)",
           "auto_purge_every_days": "Limpeza automática a cada X dias (0 = desativado) [PRO]",
           "auto_purge_at": "Hora da limpeza automática (HH:MM) [PRO]",
           "auto_purge_inactive_days": "Inatividade mínima antes da limpeza automática (dias) [PRO]",
-          "auto_purge_only_randomized": "Limpeza automática: apenas MACs aleatórios [PRO]",
+          "auto_purge_only_randomized": "Limpeza automática: apenas MACs aleatórios (desativar pausa a limpeza) [PRO]",
           "enable_device_sensors": "Criar sensores de dispositivo (clientes)"
         }
       },

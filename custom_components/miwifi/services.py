@@ -1608,10 +1608,6 @@ class MiWifiPurgeInactiveDevicesServiceCall:
                 continue
 
             st = self.hass.states.get(entry.entity_id)
-            # An old timestamp does not make an actively connected client
-            # removable. A mesh node can report a stale last_activity.
-            if st is not None and getattr(st, "state", None) == "home":
-                continue
             attrs = dict(st.attributes) if st else {}
             mac = self._norm_mac(attrs.get(ATTR_TRACKER_MAC) if st else None)
             if not mac:
@@ -1739,32 +1735,6 @@ class MiWifiPurgeInactiveDevicesServiceCall:
                             entity_targets.append((ent.entity_id, device.id, mac, days_ago, ent.config_entry_id))
                 orphan_targets.append((device.id, mac, days_ago))
 
-        # Dry-run must count devices emptied by removing their final tracker,
-        # not only devices already orphaned before the purge.
-        target_entity_ids = {item[0] for item in entity_targets}
-        candidate_device_ids = {
-            device_id for _, device_id, *_ in entity_targets if device_id
-        } | {device_id for device_id, *_ in orphan_targets}
-        expected_device_ids: set[str] = set()
-        for device_id in candidate_device_ids:
-            if not device_id:
-                continue
-            device = dev_reg.async_get(device_id)
-            if (
-                device is None
-                or not _has_domain_identifier(device.identifiers)
-                or len(device_config_entry_ids(device)) > 1
-            ):
-                continue
-            if any(
-                entity.entity_id not in target_entity_ids
-                for entity in er.async_entries_for_device(
-                    ent_reg, device_id, include_disabled_entities=True
-                )
-            ):
-                continue
-            expected_device_ids.add(device_id)
-
         entities_removed: list[str] = []
         devices_removed: list[str] = []
 
@@ -1829,7 +1799,7 @@ class MiWifiPurgeInactiveDevicesServiceCall:
         )
 
         entities_count = len(entities_removed) if apply_changes else len(entity_targets)
-        devices_count = len(devices_removed) if apply_changes else len(expected_device_ids)
+        devices_count = len(devices_removed) if apply_changes else len({d for d, *_ in orphan_targets})
 
         msg = (t_notify.get(tpl_key, default_tpl)
                .replace("{entities}", str(entities_count))

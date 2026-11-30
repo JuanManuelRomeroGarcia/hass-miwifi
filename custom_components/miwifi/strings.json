@@ -61,14 +61,14 @@
       },
       "global_settings": {
         "title": "Global mesh settings",
-        "description": "Global MiWiFi mesh settings. These apply to all mesh devices.",
+        "description": "Global MiWiFi mesh settings. Scheduled purge for all MACs is temporarily unavailable; an existing all-MAC setting remains paused. Enable randomized-only cleanup to resume.",
         "data": {
           "enable_panel": "Enable control panel",
           "log_level": "Log level (global)",
           "auto_purge_every_days": "Auto-purge every X days (0 = disabled) [PRO]",
           "auto_purge_at": "Daily auto-purge time (HH:MM) [PRO]",
           "auto_purge_inactive_days": "Minimum inactivity before scheduled purge (days) [PRO]",
-          "auto_purge_only_randomized": "Scheduled purge: only randomized MACs [PRO]",
+          "auto_purge_only_randomized": "Scheduled purge: only randomized MACs (off pauses scheduled cleanup) [PRO]",
           "enable_device_sensors": "Create sensors for connected devices (clients)"
         }
       },

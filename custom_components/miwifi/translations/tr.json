@@ -64,14 +64,14 @@
       },
       "global_settings": {
         "title": "Global mesh ayarları",
-        "description": "Tüm mesh cihazları için geçerli global MiWiFi mesh ayarları.",
+        "description": "Genel MiWiFi ağ ayarları. Tüm MAC adreslerinin otomatik temizlenmesi geçici olarak kullanılamıyor; mevcut seçim duraklatılmış kalır. Devam etmek için yalnızca rastgele MAC adreslerini etkinleştirin.",
         "data": {
           "enable_panel": "Kontrol panelini etkinleştir",
           "log_level": "Günlük seviyesi (global)",
           "auto_purge_every_days": "Otomatik temizleme (her X günde bir, 0 = kapalı) [PRO]",
           "auto_purge_at": "Otomatik temizleme saati (HH:MM) [PRO]",
           "auto_purge_inactive_days": "Otomatik temizleme öncesi asgari hareketsizlik (gün) [PRO]",
-          "auto_purge_only_randomized": "Otomatik temizleme: yalnızca rastgele MAC adresleri [PRO]",
+          "auto_purge_only_randomized": "Otomatik temizleme: yalnızca rastgele MAC adresleri (kapatmak temizlemeyi duraklatır) [PRO]",
           "enable_device_sensors": "Cihaz sensörleri oluştur (istemciler)"
         }
       },

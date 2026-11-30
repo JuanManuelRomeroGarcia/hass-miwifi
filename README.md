@@ -262,19 +262,19 @@ The global MiWiFi Mesh settings distinguish **how often the cleanup runs**
 have been inactive** (`Minimum inactivity before scheduled purge`). Changing
 the schedule does not change the inactivity threshold.
 
-The scheduled cleanup initially selects **randomized/private MACs only**.
-Administrators may explicitly turn this restriction off in global settings to
-include standard MACs. Existing installations retain their previous effective
-inactivity threshold and randomized-only selection when upgrading; neither
-setting is silently widened.
+Scheduled cleanup is limited to **randomized/private MACs**. Selecting all MACs
+is temporarily unavailable pending validation of the shared purge service.
+An existing all-MAC setting is retained and scheduled cleanup remains paused;
+the form allows switching it back to randomized-only to resume. Skipped runs
+are recorded in the history and logged.
+Existing installations retain their previous effective inactivity threshold
+and randomized-only selection when upgrading.
 
-Scheduled cleanup does not delete clients with unknown last-activity times,
-and trackers currently reporting `home` are protected even if an old timestamp
-is present. Recent observations from any loaded router also prevent cleanup.
-Use the `miwifi.purge_inactive_devices` action with `apply: false` to preview
-which clients match a desired policy before enabling broader automatic removal.
-A preview may show removable tracker entities but zero removable devices if
-other entities on those devices must be preserved.
+The scheduled service excludes missing activity dates, but synthetic dates,
+duplicate trackers and concurrent updates have known safety limitations under
+investigation, including for randomized MACs. Consider disabling scheduled
+cleanup until those checks are resolved. The manual service remains available;
+its preview is also subject to the known indirect-removal counting limitation.
 
 ## Automatic replacement of private MAC addresses
 

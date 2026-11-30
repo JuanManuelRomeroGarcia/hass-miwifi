@@ -429,7 +429,7 @@ async def test_an_overdue_deadline_still_kicks_off_once(rome_time_zone) -> None:
 async def test_schedule_frequency_and_inactivity_policy_are_independent(rome_time_zone) -> None:
     """A seven-day schedule may use a one-day inactivity threshold."""
 
-    store = _pending(inactive_days=1, only_randomized=False)
+    store = _pending(inactive_days=1, only_randomized=True)
     with _persistent_store(store) as env:
         await env.setup(_rome(19, 9))
         assert len(env.kicks) == 1
@@ -438,7 +438,7 @@ async def test_schedule_frequency_and_inactivity_policy_are_independent(rome_tim
         params = env.hass.services.async_call.await_args.args[2]
         assert params == {
             "days": 1,
-            "only_randomized": False,
+            "only_randomized": True,
             "include_orphans": True,
             "include_orphans_without_age": False,
             "verbose": False,

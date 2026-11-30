@@ -64,14 +64,14 @@
       },
       "global_settings": {
         "title": "Globale Mesh-Einstellungen",
-        "description": "Globale MiWiFi-Mesh-Einstellungen, die für alle Mesh-Geräte gelten.",
+        "description": "Globale MiWiFi-Mesh-Einstellungen. Die automatische Bereinigung aller MAC-Adressen ist vorübergehend nicht verfügbar; eine bestehende Einstellung bleibt pausiert. Nur zufällige MAC-Adressen aktivieren, um fortzufahren.",
         "data": {
           "enable_panel": "Steuerungs-Panel aktivieren",
           "log_level": "Log-Level (global)",
           "auto_purge_every_days": "Automatische Bereinigung alle X Tage (0 = deaktiviert) [PRO]",
           "auto_purge_at": "Zeit für automatische Bereinigung (HH:MM) [PRO]",
           "auto_purge_inactive_days": "Mindestinaktivität vor automatischer Bereinigung (Tage) [PRO]",
-          "auto_purge_only_randomized": "Automatische Bereinigung: nur zufällige MAC-Adressen [PRO]",
+          "auto_purge_only_randomized": "Automatische Bereinigung: nur zufällige MAC-Adressen (aus pausiert die Bereinigung) [PRO]",
           "enable_device_sensors": "Gerätesensoren erstellen (Clients)"
         }
       },

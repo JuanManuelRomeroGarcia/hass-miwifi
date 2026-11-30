@@ -242,6 +242,8 @@ async def test_auto_purge_policy_is_independent_of_schedule(hass: HomeAssistant)
     """Stable-MAC removal is explicit; changing cadence preserves the policy."""
 
     entry = _entry(hass)
+    # An existing broad setting remains stored but cannot be newly selected.
+    await helper.set_global_auto_purge(hass, only_randomized=False)
     await _save_global(
         hass, entry, **{
             CONF_AUTO_PURGE_EVERY_DAYS: 7,

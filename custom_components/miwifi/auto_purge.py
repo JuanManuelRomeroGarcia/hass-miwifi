@@ -220,9 +220,8 @@ def schedule_auto_purge(hass: HomeAssistant, entry: ConfigEntry, kickoff: bool =
         # 2) Llamar al servicio de purga (ejecución normal programada)
         #
         # This runs unattended with apply=True and nobody reads a preview first.
-        # Keep the existing randomized-only policy unless the administrator
-        # explicitly opts in to stable-MAC cleanup in global settings. A stable
-        # MAC can return, and its tracker may carry history worth preserving.
+        # A broader policy may be saved, but must not run until the shared
+        # purge service's safety checks have been validated.
         #
         # Never purge clients with unknown activity age unattended: a restart
         # can leave restored trackers undatable even while a Mesh node still
@@ -249,16 +248,18 @@ def schedule_auto_purge(hass: HomeAssistant, entry: ConfigEntry, kickoff: bool =
 
         ok = True
         error = None
-        try:
-            # Nota: async_call devuelve None; el servicio debe gestionar notificación/resultado internamente.
-            await hass.services.async_call(DOMAIN, "purge_inactive_devices", params, blocking=True)
-        except Exception as err:
-            # Nobody watches this run. Without the reason the history only
-            # says `ok: false`, and an error that repeats on every run (as the
-            # identifier unpacking of #313 did) goes unnoticed.
+        if not only_randomized:
             ok = False
-            error = f"{type(err).__name__}: {err}"[:200]
-            _LOGGER.exception("[MiWiFi] Scheduled purge failed")
+            error = "Scheduled purge for all MACs is disabled pending safety validation"
+            _LOGGER.warning("[MiWiFi] %s", error)
+        else:
+            try:
+                # async_call returns None; the service manages its own result.
+                await hass.services.async_call(DOMAIN, "purge_inactive_devices", params, blocking=True)
+            except Exception as err:
+                ok = False
+                error = f"{type(err).__name__}: {err}"[:200]
+                _LOGGER.exception("[MiWiFi] Scheduled purge failed")
 
         # 3) Guardar histórico en el store
         sdata = await _load(hass)
