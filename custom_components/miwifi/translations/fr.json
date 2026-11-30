@@ -64,12 +64,14 @@
       },
       "global_settings": {
         "title": "Paramètres globaux du réseau maillé",
-        "description": "Paramètres globaux du réseau maillé MiWiFi, applicables à tous ses appareils.",
+        "description": "Paramètres globaux du réseau MiWiFi. La purge automatique de toutes les MAC est temporairement indisponible ; une sélection existante reste suspendue. Activez les MAC aléatoires pour reprendre.",
         "data": {
           "enable_panel": "Activer le panneau de contrôle",
           "log_level": "Niveau de log (global)",
           "auto_purge_every_days": "Purge automatique tous les X jours (0 = désactivé) [PRO]",
           "auto_purge_at": "Heure de purge automatique (HH:MM) [PRO]",
+          "auto_purge_inactive_days": "Inactivité minimale avant la purge automatique (jours) [PRO]",
+          "auto_purge_only_randomized": "Purge automatique : uniquement les MAC aléatoires (désactiver suspend la purge) [PRO]",
           "enable_device_sensors": "Créer des capteurs pour les appareils (clients)"
         }
       },

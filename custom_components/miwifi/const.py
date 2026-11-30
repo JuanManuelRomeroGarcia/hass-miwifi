@@ -45,6 +45,11 @@ CONF_AUTO_PURGE_EVERY_DAYS = "auto_purge_every_days"
 DEFAULT_AUTO_PURGE_EVERY_DAYS = 7
 CONF_AUTO_PURGE_AT: Final = "auto_purge_at"
 DEFAULT_AUTO_PURGE_AT: Final = "00:00"
+# Independent retention cutoff and MAC policy for unattended purges.
+CONF_AUTO_PURGE_INACTIVE_DAYS: Final = "auto_purge_inactive_days"
+DEFAULT_AUTO_PURGE_INACTIVE_DAYS: Final = 7
+CONF_AUTO_PURGE_ONLY_RANDOMIZED: Final = "auto_purge_only_randomized"
+DEFAULT_AUTO_PURGE_ONLY_RANDOMIZED: Final = True
 STORE_AUTO_PURGE: Final = "auto_purge.json"    
 SIGNAL_NEW_DEVICE: Final = f"{DOMAIN}-device-new"
 SIGNAL_PURGE_DEVICE: Final = f"{DOMAIN}-device-purge"

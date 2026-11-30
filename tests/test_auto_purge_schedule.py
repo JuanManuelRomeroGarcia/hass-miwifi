@@ -120,7 +120,7 @@ async def test_a_positive_value_schedules_normally() -> None:
 
 
 def test_scheduled_parameters_are_the_conservative_ones() -> None:
-    """The unattended job must not delete stable MACs or undatable rows.
+    """The unattended job never deletes undatable rows and reads stored MAC policy.
 
     Read off the source rather than executed: the params live inside a closure
     that a fired timer builds, and what matters is the literal.
@@ -132,7 +132,7 @@ def test_scheduled_parameters_are_the_conservative_ones() -> None:
 
     params = body.split('params = {', 1)[1].split('}', 1)[0]
 
-    assert '"only_randomized": True' in params
+    assert '"only_randomized": only_randomized' in params
     assert '"include_orphans_without_age": False' in params
     assert '"apply": True' in params
 
@@ -424,6 +424,28 @@ async def test_an_overdue_deadline_still_kicks_off_once(rome_time_zone) -> None:
     assert len(env.kicks) == 1
     assert env.armed[-1] == _rome(26, 4, 10)
     assert dt_util.parse_datetime(store["next_due"]) == _rome(26, 4, 10)
+
+
+async def test_schedule_frequency_and_inactivity_policy_are_independent(rome_time_zone) -> None:
+    """A seven-day schedule may use a one-day inactivity threshold."""
+
+    store = _pending(inactive_days=1, only_randomized=True)
+    with _persistent_store(store) as env:
+        await env.setup(_rome(19, 9))
+        assert len(env.kicks) == 1
+        await env.kicks[0][1]()
+
+        params = env.hass.services.async_call.await_args.args[2]
+        assert params == {
+            "days": 1,
+            "only_randomized": True,
+            "include_orphans": True,
+            "include_orphans_without_age": False,
+            "verbose": False,
+            "apply": True,
+        }
+        assert store["last_params"] == params
+        assert store["every_days"] == 7
 
 
 async def test_a_failed_run_records_why(rome_time_zone, caplog) -> None:
