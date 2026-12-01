@@ -74,7 +74,7 @@
           "device_sensor_types": "Sensores de dispositivo a criar"
         },
         "data_description": {
-          "device_sensor_types": "Aplica-se a todos os dispositivos conectados. Sensores dos tipos não selecionados não são criados, e os existentes são removidos."
+          "device_sensor_types": "Aplica-se a todos os dispositivos conectados. Sensores dos tipos não selecionados deixam de ser fornecidos. As entidades existentes mantêm suas configurações e voltam quando o tipo é selecionado novamente; elas podem ser excluídas nas configurações da entidade."
         }
       },
       "device_settings": {

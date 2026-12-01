@@ -19,7 +19,11 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from pytest_homeassistant_custom_component.common import MockConfigEntry, MockEntityPlatform
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockEntityPlatform,
+    async_capture_events,
+)
 
 from custom_components.miwifi.const import (
     ATTR_TRACKER_IP,
@@ -359,17 +363,23 @@ def test_selected_type_keeps_its_enabled_default(hass: HomeAssistant) -> None:
     assert _build_device_sensors(Mock(), {ATTR_TRACKER_MAC: MAC}, frozenset()) == []
 
 
-async def test_setup_removes_only_the_unselected_client_sensor_types(hass: HomeAssistant) -> None:
+async def test_setup_leaves_the_rows_of_unselected_client_sensor_types(hass: HomeAssistant) -> None:
+    """Leaving a type out never removes or rewrites its rows."""
     main, node = _entries(hass)
     registry = er.async_get(hass)
     for uid in CLIENT_UIDS:
         registry.async_get_or_create("sensor", DOMAIN, uid, config_entry=node)
-    # "signal_quality" ends like "signal" but is another type and stays.
+    rows = {uid: registry.async_get(registry.async_get_entity_id("sensor", DOMAIN, uid)) for uid in CLIENT_UIDS}
     _select_types(hass, main, ATTR_TRACKER_ONLINE, "signal")
+    events = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
 
     await _set_up_node_sensors(hass, node)
+    await hass.async_block_till_done()
 
-    assert _registered(hass) == _without(ATTR_TRACKER_ONLINE, "signal")
+    assert _registered(hass) == set(CLIENT_UIDS)
+    for row in rows.values():
+        assert registry.async_get(row.entity_id) == row
+    assert events == []
 
 
 async def test_startup_adds_only_the_selected_client_sensor_types(hass: HomeAssistant) -> None:
@@ -409,13 +419,17 @@ async def test_reselected_type_comes_back_with_its_entity_id(hass: HomeAssistant
             suggested_object_id=f"miwifi_{MAC.lower().replace(':', '_')}_{key}",
         ).entity_id
 
-    # Unselected: the setup cleanup removes it and the client does not get it again.
+    online = entity_ids[f"miwifi-dev-{MAC.lower()}-{ATTR_TRACKER_ONLINE}"]
+
+    # Unselected: its row stays, and the client does not get the sensor again.
     _select_types(hass, node, ATTR_TRACKER_ONLINE)
     updater = await _set_up_node_sensors(hass, node)
-    assert _registered(hass) == _without(ATTR_TRACKER_ONLINE)
+    assert _registered(hass) == set(CLIENT_UIDS)
     _client_comes_back(hass, updater, node)
     await hass.async_block_till_done()
-    assert _registered(hass) == _without(ATTR_TRACKER_ONLINE)
+    assert _registered(hass) == set(CLIENT_UIDS)
+    assert hass.states.get(online) is None
+    assert hass.states.get(entity_ids[CLIENT_IP_UID]).state == "192.0.2.20"
 
     # Selected again: only the missing type is added, under its old entity id.
     caplog.set_level(logging.ERROR)
@@ -423,5 +437,6 @@ async def test_reselected_type_comes_back_with_its_entity_id(hass: HomeAssistant
     _client_comes_back(hass, updater, node)
     await hass.async_block_till_done()
     assert "does not generate unique IDs" not in caplog.text
+    assert hass.states.get(online) is not None
     for uid, entity_id in entity_ids.items():
         assert registry.async_get_entity_id("sensor", DOMAIN, uid) == entity_id

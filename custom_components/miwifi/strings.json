@@ -71,7 +71,7 @@
           "device_sensor_types": "Device sensors to create"
         },
         "data_description": {
-          "device_sensor_types": "Applies to every connected device. Sensors of unselected types are not created, and existing ones are removed."
+          "device_sensor_types": "Applies to every connected device. Sensors of unselected types are no longer provided. Their existing entities keep their settings and come back when the type is selected again; they can be deleted in the entity settings."
         }
       },
       "device_settings": {

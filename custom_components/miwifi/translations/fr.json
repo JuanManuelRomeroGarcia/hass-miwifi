@@ -74,7 +74,7 @@
           "device_sensor_types": "Capteurs d'appareil à créer"
         },
         "data_description": {
-          "device_sensor_types": "S'applique à tous les appareils connectés. Les capteurs des types non sélectionnés ne sont pas créés et ceux qui existent sont supprimés."
+          "device_sensor_types": "S'applique à tous les appareils connectés. Les capteurs des types non sélectionnés ne sont plus fournis. Les entités existantes conservent leurs paramètres et reviennent lorsque le type est de nouveau sélectionné ; elles peuvent être supprimées dans les paramètres de l'entité."
         }
       },
       "device_settings": {

@@ -74,7 +74,7 @@
           "device_sensor_types": "Zu erstellende Gerätesensoren"
         },
         "data_description": {
-          "device_sensor_types": "Gilt für alle verbundenen Geräte. Sensoren nicht ausgewählter Typen werden nicht erstellt, vorhandene werden entfernt."
+          "device_sensor_types": "Gilt für alle verbundenen Geräte. Sensoren nicht ausgewählter Typen werden nicht mehr bereitgestellt. Vorhandene Entitäten behalten ihre Einstellungen und kehren zurück, wenn der Typ wieder ausgewählt wird; sie können in den Entitätseinstellungen gelöscht werden."
         }
       },
       "device_settings": {

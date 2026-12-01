@@ -930,6 +930,8 @@ def _build_device_sensors(
     - Only the selected types are built. Each keeps the
       entity_registry_enabled_default of its description, so selecting a type
       does not enable a sensor that is created disabled.
+    - The registry rows of the other types are left as they are, so a type
+      selected again comes back with what the user set on it.
     """
     mac = str(device.get(ATTR_TRACKER_MAC, "")).strip()
     if not mac:
@@ -1002,14 +1004,13 @@ async def async_setup_entry(
     # Migration / cleanup:
     # - Remove legacy per-device sensor unique_ids tied to entry_id (mesh duplicates).
     # - If per-device sensors are disabled, also remove the new scheme.
-    # - Otherwise remove the types that are not selected. Unselected sensors
-    #   are not created, so their rows would stay as orphans on every client.
+    # Types left out of the client sensor selection are only not created. Their
+    # rows stay as they are, with the entity id, name, area and enabled state
+    # the user gave them: selecting the type again, or a release without the
+    # selection, provides the same entities. Not writing to them also keeps
+    # every setup of every node from adding registry updates.
     registry = er.async_get(hass)
     device_sensors_enabled = _device_sensors_enabled(hass)
-    device_sensor_types = _device_sensor_types(hass)
-    unselected_suffixes = tuple(
-        f"-{key}" for key in DEVICE_SENSOR_TYPES if key not in device_sensor_types
-    )
 
     for ent in list(registry.entities.values()):
         if ent.domain != "sensor" or ent.platform != DOMAIN:
@@ -1022,11 +1023,8 @@ async def async_setup_entry(
             registry.async_remove(ent.entity_id)
             continue
 
-        # New scheme: "miwifi-dev-<MAC>-<key>". Keys have no "-", so the
-        # suffix names the type without parsing the MAC.
-        if uid.startswith(f"{DOMAIN}-dev-") and (
-            not device_sensors_enabled or uid.endswith(unselected_suffixes)
-        ):
+        # New scheme: "miwifi-dev-<MAC>-<key>"
+        if not device_sensors_enabled and uid.startswith(f"{DOMAIN}-dev-"):
             registry.async_remove(ent.entity_id)
 
     @callback

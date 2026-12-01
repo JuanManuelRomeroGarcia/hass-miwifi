@@ -74,7 +74,7 @@
           "device_sensor_types": "Oluşturulacak cihaz sensörleri"
         },
         "data_description": {
-          "device_sensor_types": "Tüm bağlı cihazlara uygulanır. Seçilmeyen türlerin sensörleri oluşturulmaz, mevcut olanlar kaldırılır."
+          "device_sensor_types": "Tüm bağlı cihazlara uygulanır. Seçilmeyen türlerin sensörleri artık sağlanmaz. Mevcut varlıklar ayarlarını korur ve tür yeniden seçildiğinde geri gelir; varlık ayarlarından silinebilirler."
         }
       },
       "device_settings": {

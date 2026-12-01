@@ -74,7 +74,7 @@
           "device_sensor_types": "要创建的设备传感器"
         },
         "data_description": {
-          "device_sensor_types": "适用于所有已连接的设备。未选择类型的传感器不会被创建，已有的将被删除。"
+          "device_sensor_types": "适用于所有已连接的设备。未选择类型的传感器将不再提供。已有实体会保留其设置，重新选择该类型后即可恢复；也可以在实体设置中删除它们。"
         }
       },
       "device_settings": {
