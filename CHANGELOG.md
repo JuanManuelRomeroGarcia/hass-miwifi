@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.13.6 — 2026-11-08
+
+- Protect PPPoE and VPN client credentials in downloaded WAN debug logs. Recursively mask non-empty `username`, `password`, `passwd`, `pppoe_passwd`, `token`, `stok` and `key` fields at any depth, including nested lists, while retaining empty-field visibility (#392, thanks to @brembygit).
+- Sanitize only the debug-log copy; preserve the original router response, WAN state/link, IP and connection-type sensor values. Extend regression coverage for both credential sets, nested structures, empty fields and non-dictionary responses.
+- Existing log archives generated before this fix are not retroactively sanitized. Review or delete any previously downloaded debug logs that may contain credentials.
+- No router model or panel feature changes. Update through HACS / Home Assistant Marketplace and restart Home Assistant to apply the updated integration.
+
+## 3.13.5 — 2026-11-07
+
+- Restore manifest-driven frontend cache versioning across the bundled panel, router, pages, components and translation modules (#393). Prevent duplicate ES module instances that caused untranslated labels in v3.13.4.
+- Generate version-resolved panel assets locally in the Home Assistant configuration area without modifying HACS-managed integration files or downloading remote code. Keep `manifest.json` as the single source of truth and preserve the `__MIWIFI_VERSION__` placeholder in the bundled source.
+- Extend packaging regression checks; validate with HACS, hassfest, CodeQL and Home Assistant test suites. Panel translations were subsequently confirmed working in a real Home Assistant installation.
+
+## 3.13.4 — 2026-11-07
+
+- Remove the forced full-page reload on WebSocket disconnection in the MiWiFi panel. Home Assistant can reconnect without discarding unsaved form state; retain periodic refresh behavior (#391).
+- Fix tracker last-activity handling around daylight-saving-time fallback and add regression coverage (#384).
+- Improve restored tracker state and client/sensor update handling, with additional regression tests.
+- Recognize Xiaomi Router BE7200 Pro (RP09) in the router model enum and supported-model README. Model recognition does not guarantee every router API feature is supported.
+- Add router photographs for RP09 and CR8806 to the supported-router gallery; CR8806 was already recognized in the enum, and its Wi-Fi configuration restriction remains unchanged.
+- Restore the visible integration title "MiWiFi (Xiaohack Edition)" in all eight integration translation files, consistent with manifest.json.
+- Refresh README documentation for official HACS installation and repository/status badges. Update the integration manifest, frontend cache references and bundled version metadata to 3.13.4.
+- Experimental router API changes (#373) and pending Mesh recovery work (#385) are not included.
+
 ## 3.13.3 — 2026-10-28
 
 - Refresh clients from a force-load AP or Mesh node's own lists when no parent provides a recent snapshot (#378). Keep recent parent data authoritative and resume local observations after it expires. Preserve client names and blocking decisions when the radio list lacks them.
