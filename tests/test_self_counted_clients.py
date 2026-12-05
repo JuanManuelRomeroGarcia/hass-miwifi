@@ -97,6 +97,8 @@ def load_updater(integrations):
         "CONF_IP_ADDRESS": "ip_address",
         "LuciError": type("LuciError", (Exception,), {}),
         "get_purged_clients": lambda hass: Mock(async_blocked=AsyncMock(return_value=False)),
+        # These AST-isolated tests model the default, disabled containment path.
+        "manager_for": lambda hass, entry_id: None,
         "get_mac_replacement": lambda hass: Mock(async_candidates=AsyncMock(return_value=set())),
         "async_retire_macs": AsyncMock(),
     }

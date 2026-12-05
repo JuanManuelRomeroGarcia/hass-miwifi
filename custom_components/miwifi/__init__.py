@@ -200,6 +200,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     
     async def async_stop(event: Event) -> None:
+        from .ownership_containment import invalidate_entry
+        invalidate_entry(hass, entry.entry_id)
         cancel_auto_purge(hass, entry.entry_id)
         await _updater.async_stop()
 
@@ -219,6 +221,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.entry_id not in hass.data.get(DOMAIN, {}):
         return
+
+    from .ownership_containment import invalidate_entry
+    invalidate_entry(hass, entry.entry_id)
 
     try:
         panel_enabled = await get_global_panel_state(hass)
@@ -249,7 +254,8 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    
+    from .ownership_containment import invalidate_entry
+    invalidate_entry(hass, entry.entry_id)
     cancel_auto_purge(hass, entry.entry_id)
     
     if is_unload := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
@@ -258,12 +264,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _update_listener: CALLBACK_TYPE = hass.data[DOMAIN][entry.entry_id][UPDATE_LISTENER]
         _update_listener()
         hass.data[DOMAIN].pop(entry.entry_id)
+        invalidate_entry(hass, entry.entry_id)
         
         others = [e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id in hass.data.get(DOMAIN, {})]
         if others:
             schedule_auto_purge(hass, others[0], kickoff=False)
         else:
             await async_remove_miwifi_panel(hass)
+    else:
+        invalidate_entry(hass, entry.entry_id)
     return is_unload
 
 

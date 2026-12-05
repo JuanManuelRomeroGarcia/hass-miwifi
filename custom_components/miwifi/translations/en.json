@@ -89,7 +89,11 @@
           "is_force_load": "Forced booting of devices in repeater mode [PRO]",
           "enable_port_probe": "Enable port probing (80/443) for device configuration URL",
           "protocol": "Protocol",
-          "is_ap_mode": "Access point / mesh node (skip WAN and gateway endpoints)"
+          "is_ap_mode": "Access point / mesh node (skip WAN and gateway endpoints)",
+          "independent_ap_primary": "Principal router for independent AP containment",
+          "independent_ap_confirmed": "Confirm this is an independent AP (not native Mesh)",
+          "independent_ap_parent_alias": "AP parent MAC reported by the principal",
+          "independent_parent_empty_direct": "Confirm an empty parent means this principal"
         },
         "data_description": {
           "stay_online": "Keep a client home for this many seconds after its last observation. Must be at least scan interval + request timeout. Start with 60 s; slow meshes may need more. Larger values delay departure detection.",
