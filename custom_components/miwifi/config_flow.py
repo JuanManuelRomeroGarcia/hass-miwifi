@@ -403,6 +403,12 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                 # per-node value the form may hide for a moment, such as
                 # force-load while the node's mode is not known yet.
                 options = {**self._config_entry.options, **user_input}
+                # Showing opt-in controls must not change an unrelated entry
+                # when the user saves its existing settings unchanged.
+                for key in ('independent_ap_primary', 'independent_ap_confirmed',
+                            'independent_ap_parent_alias', 'independent_parent_empty_direct'):
+                    if key not in self._config_entry.options and not options.get(key):
+                        options.pop(key, None)
                 return self.async_create_entry(
                     title=user_input[CONF_IP_ADDRESS],
                     data=options,
@@ -458,6 +464,9 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
     async def _get_device_options_schema(self) -> vol.Schema:
         """Generate the schema for per-device options."""
         try:
+            principals = {"": "Disabled"}
+            principals.update({entry.entry_id: entry.title for entry in self.hass.config_entries.async_entries(DOMAIN)
+                               if entry.entry_id != self._config_entry.entry_id})
             schema: dict = {
                 vol.Required(CONF_IP_ADDRESS, default=get_config_value(self._config_entry, CONF_IP_ADDRESS, "")): str,
                 vol.Required(CONF_PASSWORD, default=get_config_value(self._config_entry, CONF_PASSWORD, "")): str,
@@ -477,6 +486,10 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                 # Offered for every node: a leaf behind a foreign gateway often
                 # fails to report its own mode, so it never looks like a repeater.
                 vol.Optional(CONF_IS_AP_MODE, default=get_config_value(self._config_entry, CONF_IS_AP_MODE, DEFAULT_IS_AP_MODE)): cv.boolean,
+                vol.Optional('independent_ap_primary', default=self._config_entry.options.get('independent_ap_primary', '')): vol.In(principals),
+                vol.Optional('independent_ap_confirmed', default=self._config_entry.options.get('independent_ap_confirmed', False)): cv.boolean,
+                vol.Optional('independent_ap_parent_alias', default=self._config_entry.options.get('independent_ap_parent_alias', '')): str,
+                vol.Optional('independent_parent_empty_direct', default=self._config_entry.options.get('independent_parent_empty_direct', False)): cv.boolean,
             }
 
             # Force-load is offered on repeaters, and wherever it is on: a node

@@ -493,6 +493,11 @@ async def async_setup_entry(
           we MUST instantiate it again on startup, otherwise it stays unavailable.
         """
 
+        from .ownership_containment import manager_for
+
+        containment = manager_for(hass, config_entry.entry_id)
+        if containment:
+            new_device = containment.overlay(hass, config_entry.entry_id, dict(new_device))
         if (
             not get_config_value(config_entry, CONF_IS_TRACK_DEVICES, True)
             or new_device.get(ATTR_TRACKER_UPDATER_ENTRY_ID) != config_entry.entry_id
@@ -722,7 +727,9 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
         # branch of `add_device` and is already handled there; a restart never
         # does, which is why the rows survived one.
         entry_id = self._device.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
-        if entry_id:
+        from .ownership_containment import manager_for
+        if entry_id and (not self._device.get('_independent_containment')
+                         or manager_for(self.hass, entry_id) is None):
             _reparent_client_device(
                 self.hass,
                 self.mac_address,
@@ -743,7 +750,9 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
         """Refresh a live client and its registry ownership after a mesh update."""
         self._device = dict(device)
         entry_id = self._device.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
-        if entry_id:
+        from .ownership_containment import manager_for
+        if entry_id and (not self._device.get('_independent_containment')
+                         or manager_for(self.hass, entry_id) is None):
             _reparent_client_device(
                 self.hass,
                 self.mac_address,
@@ -830,8 +839,15 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
         else:
             total_usage_str = "0 MB"
 
-        connected_via_router_mac  = self._device.get(ATTR_TRACKER_ROUTER_MAC_ADDRESS, None)
-        connected_via_entry_id  = self._device.get(ATTR_TRACKER_UPDATER_ENTRY_ID, None)
+        host_router_mac = self._device.get(ATTR_TRACKER_ROUTER_MAC_ADDRESS, None)
+        host_entry_id = self._device.get(ATTR_TRACKER_UPDATER_ENTRY_ID, None)
+        if self._device.get('_independent_containment'):
+            confirmed = self._device.get('association_confirmed', False)
+            connected_via_router_mac = self._device.get('observed_router_mac') if confirmed else None
+            connected_via_entry_id = self._device.get('observed_entry_id') if confirmed else None
+        else:
+            connected_via_router_mac = host_router_mac
+            connected_via_entry_id = host_entry_id
         # `router_mac` is the MAC the main names the node by, which on some
         # leaves is not the MAC of the node's own device: name the node too.
         serving_node = async_get_serving_node(self.hass, connected_via_router_mac)
@@ -846,14 +862,17 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
             ATTR_TRACKER_CONNECTION: connection,
 
             # Mesh: "Connected via ..."
-            ATTR_TRACKER_ROUTER_MAC_ADDRESS: connected_via_router_mac,
-            ATTR_TRACKER_UPDATER_ENTRY_ID: connected_via_entry_id,
+            ATTR_TRACKER_ROUTER_MAC_ADDRESS: host_router_mac,
+            ATTR_TRACKER_UPDATER_ENTRY_ID: host_entry_id,
 
             # Opcional (si el panel ya usa estas keys o quieres compatibilidad)
             "connected_via_router_mac": connected_via_router_mac,
             "connected_via_entry_id": connected_via_entry_id,
             "connected_via_router_device_mac": serving_node[0] if serving_node else None,
             "connected_via_router_name": serving_node[1] if serving_node else None,
+            **({"observed_router_mac": self._device.get("observed_router_mac"),
+                "association_confirmed": self._device.get("association_confirmed", False)}
+               if self._device.get("_independent_containment") else {}),
             
             ATTR_TRACKER_SIGNAL: signal,
             "signal_unit": self._device.get("signal_unit") if self.is_connected else None,
@@ -901,7 +920,18 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
                 (dr.CONNECTION_NETWORK_MAC, str(_optional_mac).strip().lower())
             )
 
-        node = _ensure_via_device_exists(self.hass, via_router_mac_lc)
+        # HA applies device_info again when a restored entity is added. For a
+        # contained client, the registered parent belongs to the stable host,
+        # not necessarily to the router that most recently reported the row.
+        # Omitting the parent keeps the existing registry relationship intact.
+        existing_device = None
+        if self._device.get('_independent_containment'):
+            registry = er.async_get(self.hass)
+            entity_id = registry.async_get_entity_id('device_tracker', DOMAIN, self.unique_id)
+            entity_entry = registry.async_get(entity_id) if entity_id else None
+            if entity_entry and entity_entry.device_id:
+                existing_device = dr.async_get(self.hass).async_get(entity_entry.device_id)
+        node = None if existing_device else _ensure_via_device_exists(self.hass, via_router_mac_lc)
         # A stored parent MAC or an alias can resolve to the client's own row.
         # Core rejects that link before adding the tracker; keep the client
         # identity and omit only the invalid parent reference.
@@ -1090,6 +1120,11 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
 
     def _update_entry(self, track_device: dict) -> dict:
         """Update device entry."""
+        from .ownership_containment import manager_for
+
+        containment = manager_for(self.hass, self._updater._entry_id)
+        if containment:
+            track_device = containment.overlay(self.hass, self._updater._entry_id, track_device)
         entry_id: str | None = track_device.get(ATTR_TRACKER_ENTRY_ID)
 
         device_registry: dr.DeviceRegistry = dr.async_get(self.hass)

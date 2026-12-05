@@ -61,7 +61,7 @@ NODE_IP = "192.0.2.3"
 
 
 def _hass(entry_ips=()):
-    entries = [SimpleNamespace(data={"ip_address": ip}, options={}) for ip in entry_ips]
+    entries = [SimpleNamespace(entry_id=ip, data={"ip_address": ip}, options={}) for ip in entry_ips]
     return SimpleNamespace(
         data={DOMAIN: {}},
         config_entries=SimpleNamespace(async_entries=lambda domain: entries),
