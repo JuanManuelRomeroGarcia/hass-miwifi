@@ -14,4 +14,5 @@ async def test_containment_options_are_explicit_and_default_off(hass):
     schema = await flow._get_device_options_schema()
     keys = {str(key) for key in schema.schema}
     assert {'independent_ap_primary', 'independent_ap_confirmed',
-            'independent_ap_parent_alias', 'independent_parent_empty_direct'} <= keys
+            'independent_ap_parent_alias', 'independent_parent_empty_direct',
+            'independent_no_native_mesh_confirmed'} <= keys

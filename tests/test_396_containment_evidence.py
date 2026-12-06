@@ -12,7 +12,7 @@ CLIENT = '02:00:00:00:00:30'
 
 
 def context(enabled=True):
-    main = SimpleNamespace(entry_id='main', options={'independent_parent_empty_direct': True}, data={})
+    main = SimpleNamespace(entry_id='main', options={'independent_parent_empty_direct': True, 'independent_no_native_mesh_confirmed': True}, data={})
     ap = SimpleNamespace(entry_id='ap', options={
         'independent_ap_primary': 'main', 'independent_ap_confirmed': enabled,
         'independent_ap_parent_alias': AP}, data={CONF_IS_AP_MODE: True})
@@ -25,10 +25,27 @@ def test_unconfigured_never_enables_containment():
     assert manager_for(context(True), 'unrelated') is None
 
 
+def test_unknown_topology_requires_explicit_no_mesh_confirmation():
+    hass = context()
+    hass.config_entries.async_entries(DOMAIN)[0].options.pop('independent_no_native_mesh_confirmed')
+    assert manager_for(hass, 'main') is None
+
+
+def test_native_mesh_node_outside_independent_group_vetoes_group():
+    hass = context()
+    main, ap = hass.config_entries.async_entries(DOMAIN)
+    main.options['independent_no_native_mesh_confirmed'] = True
+    main.data['ip_address'] = '192.0.2.1'
+    ap.data['ip_address'] = '192.0.2.2'
+    graph = {'graph': {'ip': '192.0.2.1', 'leafs': [{'ip': '192.0.2.99'}]}}
+    hass.data[DOMAIN]['main'] = {'updater': SimpleNamespace(data={'topo_graph': graph})}
+    assert manager_for(hass, 'main') is None
+
+
 def test_overlapping_independent_groups_fail_closed():
     hass = context()
     main, ap = hass.config_entries.async_entries(DOMAIN)
-    other = SimpleNamespace(entry_id='other', options={'independent_parent_empty_direct': True}, data={})
+    other = SimpleNamespace(entry_id='other', options={'independent_parent_empty_direct': True, 'independent_no_native_mesh_confirmed': True}, data={})
     main.data[CONF_IS_AP_MODE] = True
     main.options.update({'independent_ap_primary': 'other', 'independent_ap_confirmed': True,
                          'independent_ap_parent_alias': MAIN})
@@ -135,6 +152,18 @@ def test_target_reload_requires_new_valid_evidence():
     assert not manager.overlay(hass, 'main', row.copy())['association_confirmed']
     manager.observe(updater, manager.begin(updater), payload)
     assert manager.overlay(hass, 'main', row.copy())['association_confirmed']
+
+
+def test_interception_requires_fresh_matching_group_evidence():
+    hass, manager, updater, row = confirmed_context()
+    hass.data[DOMAIN]['ap'] = {'updater': object()}
+    manager.observe(updater, manager.begin(updater), {'code': 0, 'list': [
+        {'mac': CLIENT, 'parent': AP, 'ip': [{'active': 1}]}]})
+    assert manager.should_intercept(hass, 'main', CLIENT, AP)
+    assert not manager.should_intercept(hass, 'main', CLIENT, '02:00:00:00:00:99')
+    assert not manager.should_intercept(hass, 'ap', CLIENT, AP)
+    hass.data[DOMAIN]['ap'] = {'updater': object()}
+    assert not manager.should_intercept(hass, 'main', CLIENT, AP)
 
 
 def test_source_replacement_empty_census_does_not_rehabilitate_evidence():

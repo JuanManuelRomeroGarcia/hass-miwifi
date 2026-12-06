@@ -2245,8 +2245,9 @@ class LuciUpdater(DataUpdateCoordinator):
             parent_mac = device.get("parent")
             parent_mac = parent_mac.strip().upper() if isinstance(parent_mac, str) else ""
 
+            containment = manager_for(self.hass, self._entry_id)
             if parent_mac and parent_mac in mac_to_ip and not (
-                containment and mac_u in containment.decisions
+                containment and containment.should_intercept(self.hass, self._entry_id, mac_u, parent_mac)
             ):
                 # ✅ If this client now belongs to a leaf node, remove any stale
                 # local copy from the current updater immediately.

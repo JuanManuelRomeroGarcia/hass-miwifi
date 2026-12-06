@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import pytest
 from homeassistant import bootstrap, loader
 from homeassistant.helpers import area_registry as ar, category_registry as cr
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -27,9 +28,10 @@ async def registries(hass):
     hass.data[bootstrap.DATA_REGISTRIES_LOADED] = None
 
 
-async def test_restart_preserves_tracker_registry_identity(hass_storage, stop_hass):
+@pytest.mark.parametrize('ap_first', [False, True])
+async def test_restart_preserves_tracker_registry_identity(hass_storage, stop_hass, ap_first):
     main = MockConfigEntry(domain=DOMAIN, title='main', data=OPTIONS_FLOW_DATA | {'ip_address': '192.0.2.1'},
-                           options={'independent_parent_empty_direct': True})
+                           options={'independent_parent_empty_direct': True, 'independent_no_native_mesh_confirmed': True})
     ap = MockConfigEntry(domain=DOMAIN, title='ap', data=OPTIONS_FLOW_DATA | {'ip_address': '192.0.2.2', CONF_IS_AP_MODE: True},
                          options={'independent_ap_primary': main.entry_id, 'independent_ap_confirmed': True,
                                   'independent_ap_parent_alias': AP})
@@ -45,8 +47,9 @@ async def test_restart_preserves_tracker_registry_identity(hass_storage, stop_ha
     ap_api.status = AsyncMock(side_effect=lambda: copy.deepcopy(ap_status))
     row = {'mac': CLIENT, 'parent': '', 'online': 1, 'isap': 0, 'type': 1,
            'ip': [{'active': 1, 'ip': '192.0.2.30'}], 'name': 'synthetic client'}
-    main_api.device_list = AsyncMock(side_effect=lambda: {'code': 0, 'list': [copy.deepcopy(row)]})
-    ap_api.device_list = AsyncMock(return_value={'code': 0, 'list': []})
+    calls = []
+    main_api.device_list = AsyncMock(side_effect=lambda: calls.append('main') or {'code': 0, 'list': [copy.deepcopy(row)]})
+    ap_api.device_list = AsyncMock(side_effect=lambda: calls.append('ap') or {'code': 0, 'list': []})
     for api in (main_api, ap_api):
         api.wifi_connect_devices = AsyncMock(return_value={'code': 0, 'list': []})
         api.topo_graph = AsyncMock(return_value={'code': 0, 'show': 0, 'graph': {}})
@@ -90,7 +93,26 @@ async def test_restart_preserves_tracker_registry_identity(hass_storage, stop_ha
             main2.add_to_hass(second)
             ap2.add_to_hass(second)
             try:
-                assert await second.config_entries.async_setup(main2.entry_id)
+                calls.clear()
+                if ap_first:
+                    async def delayed_main():
+                        # Do not let the principal's census complete until the
+                        # AP has actually published its own client copy.
+                        async with asyncio.timeout(25):
+                            while CLIENT not in getattr(
+                                second.data.get(DOMAIN, {}).get(ap2.entry_id, {}).get('updater'),
+                                'devices', {},
+                            ):
+                                await asyncio.sleep(0.01)
+                        calls.append('main')
+                        return {'code': 0, 'list': [copy.deepcopy(row)]}
+                    main_api.device_list.side_effect = delayed_main
+                    ap_api.device_list.side_effect = lambda: calls.append('ap') or {'code': 0, 'list': [dict(copy.deepcopy(row), parent='', type=0)]}
+                    assert await asyncio.wait_for(second.config_entries.async_setup(ap2.entry_id), timeout=30)
+                    await second.async_block_till_done()
+                    assert calls and calls[0] == 'ap'
+                if main2.state.value == 'not_loaded':
+                    assert await second.config_entries.async_setup(main2.entry_id)
                 await second.async_block_till_done()
                 if ap2.state.value == 'not_loaded':
                     assert await second.config_entries.async_setup(ap2.entry_id)
@@ -106,5 +128,17 @@ async def test_restart_preserves_tracker_registry_identity(hass_storage, stop_ha
                 assert tracker.coordinator is tracker._updater
                 assert dr.async_get(second).async_get(device_id).via_device_id == via
                 assert second.data[DOMAIN]['devices_cache'][CLIENT]['association_confirmed']
+                assert tracker.is_connected
+                last_seen = tracker._last_activity.read(str(tracker._updater.devices[CLIENT].get('last_activity')))
+                assert last_seen
+                with patch('custom_components.miwifi.device_tracker.time.time', return_value=last_seen + tracker._stay_online - 1):
+                    tracker._handle_coordinator_update()
+                    assert tracker.is_connected
+                with patch('custom_components.miwifi.device_tracker.time.time', return_value=last_seen + tracker._stay_online + 1):
+                    tracker._handle_coordinator_update()
+                    assert not tracker.is_connected
+                await tracker._updater.async_refresh()
+                await second.async_block_till_done()
+                assert tracker.is_connected
             finally:
                 await second.async_stop(force=True)

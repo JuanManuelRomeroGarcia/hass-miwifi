@@ -13,7 +13,7 @@ from .ownership_evidence_adapter import ObservationKind, adapt_observation, deci
 
 
 def _positive_mesh_relation(hass, principal, subordinate):
-    """Recognize a native mesh only when one graph contains both entry IPs."""
+    """Veto a group when a graph positively links its principal to a node."""
     def ip(entry):
         return entry.options.get('ip_address', entry.data.get('ip_address'))
 
@@ -40,7 +40,9 @@ def _positive_mesh_relation(hass, principal, subordinate):
             children = node.get('leafs')
             if isinstance(children, list):
                 pending.extend(children)
-        if main_ip in ips and ap_ip in ips:
+        # A native mesh node attached to the principal makes the whole group
+        # mixed, even when it is not one of the configured independent APs.
+        if main_ip in ips and len(ips) > 1:
             return True
     return False
 
@@ -57,6 +59,7 @@ def configured_group(hass):
                 and options.get('independent_ap_confirmed') is True
                 and entry.options.get(CONF_IS_AP_MODE, entry.data.get(CONF_IS_AP_MODE)) is True
                 and by_id[principal].options.get('independent_parent_empty_direct') is True
+                and by_id[principal].options.get('independent_no_native_mesh_confirmed') is True
                 and isinstance(alias, str)):
             continue
         if _positive_mesh_relation(hass, by_id[principal], entry):
@@ -147,6 +150,35 @@ def invalidate_entry(hass, entry_id):
         _mark_unconfirmed(hass, members, clients)
 
 
+def _registered_host(hass, mac, members):
+    """Use an existing tracker's platform and device link before first poll."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    try:
+        entities = er.async_get(hass)
+        entity_id = entities.async_get_entity_id('device_tracker', DOMAIN, f'{DOMAIN}-{mac.lower()}')
+        entity = entities.async_get(entity_id) if entity_id else None
+        if not entity or entity.config_entry_id not in members or not entity.device_id:
+            return None
+        devices = dr.async_get(hass)
+        client = devices.async_get(entity.device_id)
+        if not client or ((DOMAIN, mac.lower()) not in client.identifiers
+                          and (dr.CONNECTION_NETWORK_MAC, mac.lower()) not in client.connections):
+            return None
+        host_mac = None
+        parent = devices.async_get(client.via_device_id) if client.via_device_id else None
+        if parent and getattr(parent, 'config_entry_id', None) == entity.config_entry_id:
+            identifiers = {value.upper() for domain, value in parent.identifiers
+                           if domain == DOMAIN and isinstance(value, str) and len(value) == 17}
+            if len(identifiers) == 1:
+                host_mac = next(iter(identifiers))
+        return {'entry_id': entity.config_entry_id,
+                'updater_entry_id': entity.config_entry_id, 'router_mac': host_mac}
+    except (AttributeError, KeyError, TypeError):
+        # Standalone banks do not initialize HA's registries.
+        return None
+
+
 class Containment:
     def __init__(self, principal, aliases, fingerprint):
         self.principal = principal
@@ -165,6 +197,22 @@ class Containment:
     def begin(self, updater):
         self.sequence += 1
         return self.sequence, updater, self.purge_generation
+
+    def should_intercept(self, hass, source, mac, parent):
+        """Intercept only a fresh principal decision for this group's AP."""
+        owner = self.aliases.get(parent)
+        decision = self.decisions.get(mac)
+        if (source != self.principal or not owner or not decision
+                or decision.status is not OwnershipStatus.CONFIRMED
+                or decision.owner != owner):
+            return False
+        domain = hass.data.get(DOMAIN, {})
+        principal = domain.get(self.principal, {}).get('updater')
+        target = domain.get(owner, {}).get('updater')
+        if principal is not self.source_instance or target is None or target is not self.owner_instances.get(mac):
+            return False
+        return arbitrate(decision, None, Relation(self.principal, self.aliases, True),
+                         now=monotonic()).status is OwnershipStatus.CONFIRMED
 
     def purge(self, macs):
         self.purge_generation += 1
@@ -283,8 +331,9 @@ class Containment:
         existing = getattr(tracker, '_device', None) or domain.get('devices_cache', {}).get(mac)
         host = self.hosts.get(mac)
         if host is None:
+            registered = _registered_host(hass, mac, members) if tracker is None else None
             base = existing if isinstance(existing, dict) and existing.get('entry_id') in members else row
-            host = {key: base.get(key) for key in ('entry_id', 'updater_entry_id', 'router_mac')}
+            host = registered or {key: base.get(key) for key in ('entry_id', 'updater_entry_id', 'router_mac')}
             self.hosts[mac] = host
         row.update(host)
         if decision:

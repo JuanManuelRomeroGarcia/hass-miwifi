@@ -490,6 +490,7 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
 
     def listener(self, entries, sensors_before, sensors_now):
         reload = AsyncMock()
+        self.invalidate_entry = Mock()
         domain = {e.entry_id: {} for e in entries}
         if sensors_before is not None:
             domain['device_sensors_mesh'] = sensors_before
@@ -499,9 +500,8 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
             async_add_executor_job=AsyncMock(),
         )
         env = {
-            '__name__': 'custom_components.miwifi.__init__',
-            '__package__': 'custom_components.miwifi',
             'asyncio': asyncio, 'DOMAIN': 'miwifi', 'DEVICE_SENSORS_MESH': 'device_sensors_mesh',
+            'invalidate_entry': self.invalidate_entry,
             '_LOGGER': Mock(), '_device_sensors_enabled': lambda hass: sensors_now,
             'get_global_panel_state': AsyncMock(return_value=False), 'async_remove_miwifi_panel': AsyncMock(),
             'read_local_version': AsyncMock(), 'async_register_panel': AsyncMock(),
@@ -513,6 +513,7 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
         listener, hass, reload = self.listener(entries, sensors_before=True, sensors_now=True)
         await listener(hass, entries[2])
         self.assertEqual([c.args[0] for c in reload.await_args_list], ['e2'])
+        self.invalidate_entry.assert_called_once_with(hass, entries[2].entry_id)
 
     async def test_mesh_wide_client_sensor_change_reloads_every_entry(self):
         entries = [SimpleNamespace(entry_id=f'e{i}') for i in range(4)]

@@ -20,7 +20,7 @@ async def test_independent_ap_from_normal_setup_keeps_entity_and_follows_roaming
     row = {'mac': CLIENT, 'parent': '', 'online': 1, 'isap': 0,
            'ip': [{'active': 1, 'ip': '192.0.2.30'}], 'name': 'synthetic client'}
     main_entry = MockConfigEntry(domain=DOMAIN, title='main', data=OPTIONS_FLOW_DATA | {'ip_address': '192.0.2.1'},
-                                 options={'independent_parent_empty_direct': True})
+                                 options={'independent_parent_empty_direct': True, 'independent_no_native_mesh_confirmed': True})
     ap_entry = MockConfigEntry(domain=DOMAIN, title='ap', data=OPTIONS_FLOW_DATA | {'ip_address': '192.0.2.2', CONF_IS_AP_MODE: True},
                                options={'independent_ap_primary': main_entry.entry_id,
                                         'independent_ap_confirmed': True,

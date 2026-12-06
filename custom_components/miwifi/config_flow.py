@@ -406,7 +406,8 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                 # Showing opt-in controls must not change an unrelated entry
                 # when the user saves its existing settings unchanged.
                 for key in ('independent_ap_primary', 'independent_ap_confirmed',
-                            'independent_ap_parent_alias', 'independent_parent_empty_direct'):
+                            'independent_ap_parent_alias', 'independent_parent_empty_direct',
+                            'independent_no_native_mesh_confirmed'):
                     if key not in self._config_entry.options and not options.get(key):
                         options.pop(key, None)
                 return self.async_create_entry(
@@ -490,6 +491,7 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                 vol.Optional('independent_ap_confirmed', default=self._config_entry.options.get('independent_ap_confirmed', False)): cv.boolean,
                 vol.Optional('independent_ap_parent_alias', default=self._config_entry.options.get('independent_ap_parent_alias', '')): str,
                 vol.Optional('independent_parent_empty_direct', default=self._config_entry.options.get('independent_parent_empty_direct', False)): cv.boolean,
+                vol.Optional('independent_no_native_mesh_confirmed', default=self._config_entry.options.get('independent_no_native_mesh_confirmed', False)): cv.boolean,
             }
 
             # Force-load is offered on repeaters, and wherever it is on: a node

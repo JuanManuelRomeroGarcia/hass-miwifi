@@ -93,7 +93,8 @@
           "independent_ap_primary": "Router principal para la contención del AP independiente",
           "independent_ap_confirmed": "Confirmar que es un AP independiente (no Mesh nativo)",
           "independent_ap_parent_alias": "MAC del AP en el campo parent del principal",
-          "independent_parent_empty_direct": "Confirmar que parent vacío significa este principal"
+          "independent_parent_empty_direct": "Confirmar que parent vacío significa este principal",
+          "independent_no_native_mesh_confirmed": "Confirmar que este grupo no contiene nodos Mesh nativos"
         },
         "data_description": {
           "stay_online": "Mantiene al cliente en casa durante estos segundos desde la última observación. Debe ser al menos escaneo + espera de solicitudes. Empieza con 60 s; una malla lenta puede necesitar más. Aumentarlo retrasa detectar una salida.",

@@ -63,6 +63,7 @@ from .auto_purge import schedule_auto_purge, cancel_auto_purge
 from .services import SERVICES
 from .sensor import _device_sensors_enabled
 from .updater import LuciUpdater
+from .ownership_containment import invalidate_entry
 from .frontend import (
     async_register_panel,
     async_remove_miwifi_panel,
@@ -200,7 +201,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     
     async def async_stop(event: Event) -> None:
-        from .ownership_containment import invalidate_entry
         invalidate_entry(hass, entry.entry_id)
         cancel_auto_purge(hass, entry.entry_id)
         await _updater.async_stop()
@@ -222,7 +222,6 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.entry_id not in hass.data.get(DOMAIN, {}):
         return
 
-    from .ownership_containment import invalidate_entry
     invalidate_entry(hass, entry.entry_id)
 
     try:
@@ -254,7 +253,6 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    from .ownership_containment import invalidate_entry
     invalidate_entry(hass, entry.entry_id)
     cancel_auto_purge(hass, entry.entry_id)
     
