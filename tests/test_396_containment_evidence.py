@@ -42,6 +42,16 @@ def test_native_mesh_node_outside_independent_group_vetoes_group():
     assert manager_for(hass, 'main') is None
 
 
+def test_native_mesh_graph_containing_only_the_configured_ap_vetoes_group():
+    hass = context()
+    main, ap = hass.config_entries.async_entries(DOMAIN)
+    main.data['ip_address'] = '192.0.2.1'
+    ap.data['ip_address'] = '192.0.2.2'
+    graph = {'graph': {'ip': '192.0.2.99', 'leafs': [{'ip': '192.0.2.2'}]}}
+    hass.data[DOMAIN]['ap'] = {'updater': SimpleNamespace(data={'topo_graph': graph})}
+    assert manager_for(hass, 'main') is None
+
+
 def test_overlapping_independent_groups_fail_closed():
     hass = context()
     main, ap = hass.config_entries.async_entries(DOMAIN)

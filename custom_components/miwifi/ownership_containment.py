@@ -13,7 +13,7 @@ from .ownership_evidence_adapter import ObservationKind, adapt_observation, deci
 
 
 def _positive_mesh_relation(hass, principal, subordinate):
-    """Veto a group when a graph positively links its principal to a node."""
+    """Veto a group when a graph links either member to a native node."""
     def ip(entry):
         return entry.options.get('ip_address', entry.data.get('ip_address'))
 
@@ -40,9 +40,9 @@ def _positive_mesh_relation(hass, principal, subordinate):
             children = node.get('leafs')
             if isinstance(children, list):
                 pending.extend(children)
-        # A native mesh node attached to the principal makes the whole group
-        # mixed, even when it is not one of the configured independent APs.
-        if main_ip in ips and len(ips) > 1:
+        # A native mesh involving either member makes the group ineligible,
+        # even if the other member is absent from this particular graph.
+        if (main_ip in ips or ap_ip in ips) and len(ips) > 1:
             return True
     return False
 
