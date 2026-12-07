@@ -12,37 +12,99 @@ from .enum import Connection
 from .ownership_evidence_adapter import ObservationKind, adapt_observation, decide_observation
 
 
-def _positive_mesh_relation(hass, principal, subordinate):
-    """Veto a group when a graph links either member to a native node."""
-    def ip(entry):
-        return entry.options.get('ip_address', entry.data.get('ip_address'))
+def _entry_ip(entry):
+    value = entry.options.get('ip_address', entry.data.get('ip_address'))
+    return value.strip() if isinstance(value, str) else ''
 
-    main_ip, ap_ip = ip(principal), ip(subordinate)
-    if not isinstance(main_ip, str) or not isinstance(ap_ip, str) or not main_ip or not ap_ip or main_ip == ap_ip:
+
+def _empty_children(node, key):
+    # Missing and explicitly empty arrays are allowed; malformed data is not.
+    return key not in node or node[key] == []
+
+
+def _matches_declared_ap_graph(graph, main_ip, ap_ips):
+    """Recognize only the narrow, explicitly enrolled wired-AP pilot shape.
+
+    This is not a general classifier for Mesh or for mode 2. A matching
+    graph is compatible with the operator's independent-AP assertion, not
+    independent proof of physical topology. Unknown or extra nodes veto it.
+    """
+    if (graph.get('ip') != main_ip or graph.get('is_main') is not True
+            or str(graph.get('mode')) != '0' or graph.get('assoc') is not None
+            or not _empty_children(graph, 'nodes')):
         return False
-    for value in hass.data.get(DOMAIN, {}).values():
+    leaves = graph.get('leafs')
+    if not isinstance(leaves, list) or not leaves:
+        return False
+    seen = set()
+    for leaf in leaves:
+        if not isinstance(leaf, dict):
+            return False
+        address = leaf.get('ip')
+        if (not isinstance(address, str) or address not in ap_ips
+                or address in seen or str(leaf.get('mode')) != '2'
+                or leaf.get('link_type') != 'unknown'
+                or str(leaf.get('internet')) != '0'
+                or leaf.get('assoc') is not None
+                or leaf.get('is_main', False) is not False
+                or not _empty_children(leaf, 'leafs')
+                or not _empty_children(leaf, 'nodes')):
+            return False
+        seen.add(address)
+    # A partial or differently enrolled group is not the observed pilot shape.
+    return seen == ap_ips
+
+
+def _positive_mesh_relation(hass, principal, subordinates):
+    """Veto contradictory or unclassified relations involving the group."""
+    main_ip = _entry_ip(principal)
+    ap_ips = {_entry_ip(entry) for entry in subordinates}
+    valid_ips = (bool(main_ip) and '' not in ap_ips and main_ip not in ap_ips
+                 and len(ap_ips) == len(subordinates))
+    member_ips = {main_ip, *ap_ips} - {''}
+    if not valid_ips:
+        # Preserve the historical behavior for a wholly missing address, but
+        # do not grant the new graph exception with incomplete identities.
+        ap_ips = set()
+    if not member_ips:
+        return False
+    member_ids = {principal.entry_id, *(entry.entry_id for entry in subordinates)}
+    for source_id, value in hass.data.get(DOMAIN, {}).items():
         updater = value.get('updater') if isinstance(value, dict) else None
         data = getattr(updater, 'data', None)
         topology = data.get('topo_graph') if isinstance(data, dict) else None
         if not isinstance(topology, dict) or topology.get('code', 0) != 0:
             continue
-        graph = topology.get('graph') if isinstance(topology, dict) else None
+        graph = topology.get('graph')
         if not isinstance(graph, dict):
             continue
         ips, pending, visited = set(), [graph], set()
+        has_children = False
+        native_role = False
         while pending:
             node = pending.pop()
             if not isinstance(node, dict) or id(node) in visited:
                 continue
             visited.add(id(node))
-            if isinstance(node.get('ip'), str) and node['ip']:
-                ips.add(node['ip'])
-            children = node.get('leafs')
-            if isinstance(children, list):
-                pending.extend(children)
-        # A native mesh involving either member makes the group ineligible,
-        # even if the other member is absent from this particular graph.
-        if (main_ip in ips or ap_ip in ips) and len(ips) > 1:
+            address = node.get('ip')
+            if isinstance(address, str) and address:
+                ips.add(address)
+                if address in member_ips and str(node.get('mode')) in ('3', '8', '9'):
+                    native_role = True
+            for key in ('leafs', 'nodes'):
+                children = node.get(key)
+                if not _empty_children(node, key):
+                    has_children = True
+                if isinstance(children, list):
+                    pending.extend(children)
+        if not member_ips & ips:
+            continue
+        if native_role:
+            return True
+        if len(ips) > 1 or has_children:
+            if (valid_ips and source_id in member_ids
+                    and _matches_declared_ap_graph(graph, main_ip, ap_ips)):
+                continue
             return True
     return False
 
@@ -61,9 +123,6 @@ def configured_group(hass):
                 and by_id[principal].options.get('independent_parent_empty_direct') is True
                 and by_id[principal].options.get('independent_no_native_mesh_confirmed') is True
                 and isinstance(alias, str)):
-            continue
-        if _positive_mesh_relation(hass, by_id[principal], entry):
-            groups[principal] = None
             continue
         alias = alias.strip().upper()
         if len(alias) != 17 or len(alias.split(':')) != 6:
@@ -89,6 +148,12 @@ def configured_group(hass):
                 conflicts.update((principal, other))
     groups = {principal: aliases for principal, aliases in groups.items()
               if principal not in conflicts}
+    # Evaluate the complete group only after resolving explicit enrollment
+    # and conflicts. A per-AP check cannot recognize the multi-AP graph.
+    groups = {principal: aliases for principal, aliases in groups.items()
+              if not _positive_mesh_relation(
+                  hass, by_id[principal],
+                  [by_id[entry_id] for entry_id in aliases.values()])}
     return groups
 
 
