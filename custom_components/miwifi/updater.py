@@ -2047,6 +2047,7 @@ class LuciUpdater(DataUpdateCoordinator):
                     device |= {
                         ATTR_TRACKER_ENTRY_ID: self._entry_id,
                         ATTR_TRACKER_UPDATER_ENTRY_ID: self._entry_id,
+                        "online": 1,
                     }
 
                     action: DeviceAction = DeviceAction.ADD
@@ -2600,7 +2601,8 @@ class LuciUpdater(DataUpdateCoordinator):
         # Another node's copy that only its store held is stale now: the client
         # is here. Drop it, or a tracker that reads that node's records keeps
         # the client away until activity_days expires the copy.
-        for integration in async_get_integrations(self.hass).values():
+        loaded_integrations = async_get_integrations(self.hass)
+        for integration in loaded_integrations.values():
             other = integration.get(UPDATER)
             if other is self or not isinstance(other, LuciUpdater):
                 continue
@@ -2612,25 +2614,22 @@ class LuciUpdater(DataUpdateCoordinator):
             
         # ✅ Keep a mesh-wide latest snapshot so stable device_tracker entities
         # can follow the client even when it moves between main router and leaf nodes.
+        mac_u = str(device[ATTR_TRACKER_MAC]).strip().upper()
+        domain_data = self.hass.data.setdefault(DOMAIN, {})
+        cache = domain_data.setdefault("devices_cache", {})
+        latest = dict(self.devices[mac_u])
+        retain_owner = self._retain_mesh_owner(
+            device, cache.get(mac_u), loaded_integrations, is_from_parent
+        )
         tracker_missing = False
         try:
-            self.hass.data.setdefault(DOMAIN, {})
-            self.hass.data[DOMAIN].setdefault("devices_cache", {})
-
-            mac_u = str(device[ATTR_TRACKER_MAC]).strip().upper()
-            latest = dict(self.devices[mac_u])
-
-            # Global cache used by device_tracker fallback logic
-            self.hass.data[DOMAIN]["devices_cache"][mac_u] = latest
-
-            # If a live device_tracker entity for this MAC already exists, update it now
-            ent_map = self.hass.data[DOMAIN].get("device_tracker_entities", {})
-            uid = f"{DOMAIN}-{mac_u.lower()}"
-            ent = ent_map.get(uid)
-            tracker_missing = ent is None
-
-            if ent is not None:
-                ent.update_from_router(latest)
+            if not retain_owner:
+                cache[mac_u] = latest
+                ent_map = domain_data.get("device_tracker_entities", {})
+                ent = ent_map.get(f"{DOMAIN}-{mac_u.lower()}")
+                tracker_missing = ent is None
+                if ent is not None:
+                    ent.update_from_router(latest)
 
         except Exception:
             _LOGGER.exception(
@@ -2643,7 +2642,8 @@ class LuciUpdater(DataUpdateCoordinator):
             action = DeviceAction.ADD
 
         if (
-            (is_new or tracker_missing)
+            not retain_owner
+            and (is_new or tracker_missing)
             and action == DeviceAction.ADD
             and self.new_device_callback is not None
         ):
@@ -2653,7 +2653,12 @@ class LuciUpdater(DataUpdateCoordinator):
 
         # Re-providing a known client's tracker after its original platform
         # unloads must not announce it as a newly discovered device.
-        if is_new and action == DeviceAction.ADD and self.new_device_callback is not None:
+        if (
+            not retain_owner
+            and is_new
+            and action == DeviceAction.ADD
+            and self.new_device_callback is not None
+        ):
             await self.hass.async_add_executor_job(_LOGGER.debug, "Found new device: %s", self.devices[device[ATTR_TRACKER_MAC]])
 
             if ATTR_TRACKER_FIRST_SEEN not in self.devices[device[ATTR_TRACKER_MAC]]:
@@ -2890,6 +2895,50 @@ class LuciUpdater(DataUpdateCoordinator):
         }
 
 
+    def _retain_mesh_owner(
+        self,
+        device: dict,
+        previous: dict | None,
+        integrations: dict,
+        is_from_parent: bool,
+    ) -> bool:
+        """A report without an explicit parent does not displace a recent mesh owner."""
+        from .helper import parse_last_activity
+
+        if not previous or is_from_parent or previous.get(ATTR_TRACKER_IS_RESTORED):
+            return False
+        owner_id = previous.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
+        if not owner_id or owner_id == self._entry_id:
+            return False
+        parent = device.get("parent")
+        router_mac = self.data.get(ATTR_DEVICE_MAC_ADDRESS)
+        if (
+            isinstance(parent, str)
+            and isinstance(router_mac, str)
+            and router_mac
+            and parent.strip().upper() == router_mac.upper()
+        ):
+            return False
+
+        for integration in integrations.values():
+            owner = integration.get(UPDATER)
+            if not isinstance(owner, LuciUpdater) or owner._entry_id != owner_id:
+                continue
+            if not any(
+                isinstance(topology := reporter.data.get("topo_graph"), dict)
+                and isinstance(graph := topology.get("graph"), dict)
+                and _find_leaf(graph, other.ip) is not None
+                for reporter, other in ((self, owner), (owner, self))
+            ):
+                return False
+            last_seen = previous.get(ATTR_TRACKER_LAST_ACTIVITY)
+            return bool(
+                last_seen
+                and utcnow().timestamp() - parse_last_activity(last_seen)
+                <= owner._scan_interval + owner.timeout
+            )
+        return False
+
     def _mass_update_device(self, device: dict, integrations: dict) -> bool:
         """Mass update devices
 
@@ -2899,6 +2948,11 @@ class LuciUpdater(DataUpdateCoordinator):
         """
 
         is_found: bool = False
+        mac = device[ATTR_TRACKER_MAC]
+        previous = self.hass.data.get(DOMAIN, {}).get("devices_cache", {}).get(mac)
+        retain_owner = previous and self._retain_mesh_owner(
+            device, previous, integrations, is_from_parent=False
+        )
 
         for _ip, integration in integrations.items():
             if (
@@ -2908,6 +2962,14 @@ class LuciUpdater(DataUpdateCoordinator):
                 continue
 
             _device: dict[str, Any] = self._build_device(device, integrations)
+            if retain_owner:
+                # Do not let enrichment bypass the same rule used for publication.
+                for attr in (
+                    ATTR_TRACKER_ENTRY_ID,
+                    ATTR_TRACKER_UPDATER_ENTRY_ID,
+                    ATTR_TRACKER_ROUTER_MAC_ADDRESS,
+                ):
+                    _device.pop(attr, None)
             if self.is_repeater and self.is_force_load:
                 for attr in REPEATER_SKIP_ATTRS:
                     if attr in _device:
