@@ -64,12 +64,14 @@
       },
       "global_settings": {
         "title": "Ajustes globales de la malla",
-        "description": "Ajustes globales de la malla MiWiFi, aplicables a todos los dispositivos.",
+        "description": "Ajustes globales de la malla MiWiFi. La autopurga de todas las MAC no está disponible temporalmente; si estaba seleccionada, permanece pausada. Activa solo MAC aleatorias para reanudarla.",
         "data": {
           "enable_panel": "Habilitar panel de control",
           "log_level": "Nivel de log (global)",
           "auto_purge_every_days": "Autopurga cada X días (0 = desactivada) [PRO]",
           "auto_purge_at": "Hora diaria de la autopurga (HH:MM)",
+          "auto_purge_inactive_days": "Inactividad mínima antes de la autopurga (días) [PRO]",
+          "auto_purge_only_randomized": "Autopurga: solo MAC aleatorias (desactivar pausa la autopurga) [PRO]",
           "enable_device_sensors": "Crear sensores de dispositivos (clientes)"
         }
       },

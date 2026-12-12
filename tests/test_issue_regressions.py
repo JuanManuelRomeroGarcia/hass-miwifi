@@ -569,6 +569,8 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
             'CONF_PASSWORD': 'password', 'CONF_ENCRYPTION_ALGORITHM': 'encryption_algorithm',
             'CONF_TIMEOUT': 'timeout', 'CONF_PROTOCOL': 'protocol', 'DEFAULT_PROTOCOL': 'auto',
             'CONF_AUTO_PURGE_EVERY_DAYS': 'auto_purge_every_days', 'CONF_AUTO_PURGE_AT': 'auto_purge_at',
+            'CONF_AUTO_PURGE_INACTIVE_DAYS': 'auto_purge_inactive_days',
+            'CONF_AUTO_PURGE_ONLY_RANDOMIZED': 'auto_purge_only_randomized',
             'CONF_ENABLE_DEVICE_SENSORS': 'enable_device_sensors',
             'CONF_DEVICE_SENSORS_GLOBAL': 'device_sensors_global',
             'set_global_log_level': AsyncMock(), 'set_global_panel_state': AsyncMock(),
@@ -590,13 +592,17 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
             'log_level': 'debug',
             'auto_purge_every_days': 8,
             'auto_purge_at': '01:00',
+            'auto_purge_inactive_days': 4,
+            'auto_purge_only_randomized': False,
             'enable_device_sensors': True,
         }
 
         result = await flow.async_step_global_settings(user_input)
 
         self.assertEqual(result['type'], 'create_entry')
-        set_purge.assert_awaited_once_with(hass, every_days=8, at='01:00')
+        set_purge.assert_awaited_once_with(
+            hass, every_days=8, at='01:00', inactive_days=4, only_randomized=False
+        )
         # The log level and the schedule stay in their global stores only. The
         # client-sensor setting is saved here, after the latest save on e0.
         self.assertEqual(result['data'], {
