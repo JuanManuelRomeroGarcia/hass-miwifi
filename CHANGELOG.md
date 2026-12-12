@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.13.8 — 2026-12-11
+
+- Security: extend credential redaction across Home Assistant diagnostics, router dumps and WAN debug logs, including additional vendor-specific password fields.
+- Protect credential-bearing URL parameters and known credential echoes in exported diagnostic data.
+- Avoid retaining non-JSON router response bodies in diagnostics and reduce sensitive response logging in Wi-Fi and NAT services.
+- Filter recognizable credential-bearing lines from downloaded log archives without modifying the original logs.
+- Extend security regression coverage and validate private archive contents.
+- Previously exported diagnostics and logs are not retroactively sanitized. Review them before sharing and rotate potentially exposed credentials.
+- No changes to Mesh roaming, tracker ownership or router control features. Restart Home Assistant after updating.
+
+
+## 3.13.7 — 2026-12-08
+
+- Add five CB0401V2-only IPv6 diagnostic entities using the existing mobile network response, without additional router requests (#402, #404). Interface state does not establish internet reachability.
+- Redact sensitive CPE diagnostic data and pseudonymize client identifiers per export without modifying live device records.
+- Restore tracker compatibility with Home Assistant 2026.11 split saved-state indexes and preserve customized client names (#401, #404; thanks to @jcisio and @brembygit).
+- Extend maintained and legacy CI coverage to Home Assistant 2026.10, 2026.11 and 2026.12. Physical CB0401V2 IPv6 and tracker testing by @Fitosoft confirmed normal operation; absent-client startup availability and first_seen persistence remain follow-up observations.
+- Restart Home Assistant after updating. Experimental Mesh and router API work is not included.
+
 ## 3.13.6 — 2026-11-08
 
 - Protect PPPoE and VPN client credentials in downloaded WAN debug logs. Recursively mask non-empty `username`, `password`, `passwd`, `pppoe_passwd`, `token`, `stok` and `key` fields at any depth, including nested lists, while retaining empty-field visibility (#392, thanks to @brembygit).

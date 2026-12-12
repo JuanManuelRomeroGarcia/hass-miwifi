@@ -10,6 +10,7 @@ from .logger import _LOGGER
 from .notifier import MiWiFiNotifier
 from .miwifi_utils import parse_memory_to_mb
 from .ownership_containment import manager_for
+from .cpe_ipv6 import is_cb0401v2
 from collections import defaultdict
 
 from .unsupported import get_combined_unsupported
@@ -126,6 +127,12 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from .luci import LuciClient
 from .self_check import async_self_check
 from .mesh_diagnostics import MeshTrace
+from .redaction import (
+    CREDENTIAL_FIELDS,
+    collect_credential_values,
+    redact_credentials,
+    redact_echoes,
+)
 from .purged_clients import get_purged_clients
 from .mac_replacement import get_mac_replacement, async_retire_macs
 
@@ -288,9 +295,7 @@ def _local_now() -> datetime:
 
 # Keys whose value is kept out of a router answer that is logged: the secrets,
 # and the user names that go with them, which the diagnostics redact too.
-LOG_SECRET_KEYS: Final = frozenset(
-    {"password", "passwd", "pppoe_passwd", "token", "stok", "key", "username"}
-)
+LOG_SECRET_KEYS: Final = CREDENTIAL_FIELDS | {"username"}
 
 
 def _mask_log_secrets(value):
@@ -305,16 +310,16 @@ def _mask_log_secrets(value):
     :return: a copy of it; the answer itself is left untouched
     """
 
-    if isinstance(value, dict):
-        return {
-            key: "***" if key in LOG_SECRET_KEYS and child else _mask_log_secrets(child)
-            for key, child in value.items()
-        }
-
-    if isinstance(value, list):
-        return [_mask_log_secrets(child) for child in value]
-
-    return value
+    secrets = collect_credential_values(
+        value, extra_keys=LOG_SECRET_KEYS
+    )
+    masked = redact_credentials(
+        value,
+        marker="***",
+        extra_keys=LOG_SECRET_KEYS,
+        preserve_empty=True,
+    )
+    return redact_echoes(masked, secrets, marker="***")
 
 
 # Wait after an ask of the diagnostics endpoint that recovered no channel. It
@@ -969,11 +974,14 @@ class LuciUpdater(DataUpdateCoordinator):
         if "hardware" in response:
             hw = str(response.get("hardware") or "").strip()
             hw_l = hw.lower()
+            if "cb0401" not in hw_l:
+                data.pop("cpe_ipv6_model_exact", None)
 
             # ✅ CB0401V2 / 5G CPE (provider firmwares) - do not block integration
             if "cb0401" in hw_l:
                 self._is_cb0401v2 = True
                 data["cpe_profile"] = "CB0401V2"
+                data["cpe_ipv6_model_exact"] = hw_l == "cb0401v2"
                 data[ATTR_DEVICE_MANUFACTURER] = DEFAULT_MANUFACTURER
                 data.setdefault(ATTR_DEVICE_MODEL, hw)
                 data[ATTR_MODEL] = Model.NOT_KNOWN
@@ -1261,6 +1269,8 @@ class LuciUpdater(DataUpdateCoordinator):
                 )
                 if isinstance(resp, dict):
                     data["mobile_net_info"] = resp
+                    if is_cb0401v2(self):
+                        data["mobile_ipv6_query_ok"] = resp.get("code", 0) in (0, "0")
 
                     info = resp.get("info") if isinstance(resp.get("info"), dict) else {}
                     ipv4info = resp.get("ipv4info") if isinstance(resp.get("ipv4info"), dict) else {}
@@ -1296,11 +1306,15 @@ class LuciUpdater(DataUpdateCoordinator):
                     data["mobile_netmask"] = ipv4_0.get("mask")
                     data["mobile_gw"] = ipv4info.get("gw")
                     data["mobile_dns"] = ipv4info.get("dns")
+                elif is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
 
                 self._cpe_mobile_fail_count = 0
                 self._cpe_mobile_next_try = now
 
             except asyncio.TimeoutError:
+                if is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
                 self._cpe_mobile_fail_count = int(getattr(self, "_cpe_mobile_fail_count", 0) or 0) + 1
                 cooldown = timedelta(minutes=2) if self._cpe_mobile_fail_count < 3 else timedelta(minutes=10)
                 self._cpe_mobile_next_try = now + cooldown
@@ -1310,7 +1324,15 @@ class LuciUpdater(DataUpdateCoordinator):
                     self.ip,
                     cooldown,
                 )
-            except Exception as e:
+            except LuciAuthenticationError:
+                if is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
+                raise
+            except (Exception, LuciError) as e:
+                if is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
+                elif isinstance(e, LuciError):
+                    raise
                 self._cpe_mobile_fail_count = int(getattr(self, "_cpe_mobile_fail_count", 0) or 0) + 1
                 cooldown = timedelta(minutes=5)
                 self._cpe_mobile_next_try = now + cooldown
