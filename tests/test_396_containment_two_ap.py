@@ -2,11 +2,15 @@
 import asyncio
 import copy
 import json
+from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, patch, sentinel
 
+import pytest
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, load_fixture
+from custom_components.miwifi import device_tracker, helper
+from custom_components.miwifi import updater as updater_module
 from custom_components.miwifi.const import DOMAIN, CONF_IS_AP_MODE, UPDATER
 from tests.setup import OPTIONS_FLOW_DATA, async_mock_luci_client
 
@@ -18,7 +22,8 @@ ETHERNET = '02:00:00:00:00:31'
 UID = f'{DOMAIN}-{CLIENT.lower()}'
 
 
-async def test_two_independent_aps_from_normal_setup(hass):
+@pytest.mark.parametrize("local_row", [True, False], ids=["local", "shared-cache"])
+async def test_two_independent_aps_from_normal_setup(hass, local_row):
     row = {'mac': CLIENT, 'parent': '', 'online': 1, 'isap': 0,
            'ip': [{'active': 1, 'ip': '192.0.2.30'}], 'name': 'synthetic client'}
     main_entry = MockConfigEntry(domain=DOMAIN, title='main', data=OPTIONS_FLOW_DATA | {'ip_address': '192.0.2.1'},
@@ -32,6 +37,19 @@ async def test_two_independent_aps_from_normal_setup(hass):
                                          'independent_ap_confirmed': True,
                                          'independent_ap_parent_alias': AP2})
     main_entry.add_to_hass(hass); ap_entry.add_to_hass(hass); ap2_entry.add_to_hass(hass)
+    # HA can start all entries concurrently. Let the chosen host complete
+    # its first census before the others can publish this client.
+    host_entry = main_entry if local_row else ap_entry
+    first_census = asyncio.Event()
+    prepare_list = updater_module.LuciUpdater._async_prepare_device_list
+
+    async def ordered_census(node, data):
+        if node._entry_id != host_entry.entry_id:
+            await asyncio.wait_for(first_census.wait(), timeout=10)
+        await prepare_list(node, data)
+        if node._entry_id == host_entry.entry_id:
+            first_census.set()
+
     main_api, ap_api, ap2_api = Mock(), Mock(), Mock()
     await async_mock_luci_client(Mock(return_value=main_api))
     await async_mock_luci_client(Mock(return_value=ap_api))
@@ -69,14 +87,14 @@ async def test_two_independent_aps_from_normal_setup(hass):
         'custom_components.miwifi.updater.asyncio', SimpleNamespace(**vars(asyncio))), patch(
         'custom_components.miwifi.updater.asyncio.sleep', new=AsyncMock()), patch(
         'custom_components.miwifi.async_start_discovery', return_value=None):
-        assert await hass.config_entries.async_setup(main_entry.entry_id)
+        with patch.object(updater_module.LuciUpdater, '_async_prepare_device_list', ordered_census):
+            assert await hass.config_entries.async_setup(host_entry.entry_id)
+            await hass.async_block_till_done()
+        for entry in (main_entry, ap_entry, ap2_entry):
+            if entry.state.value == 'not_loaded':
+                assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        if ap_entry.state.value == 'not_loaded':
-            assert await hass.config_entries.async_setup(ap_entry.entry_id)
-        if ap2_entry.state.value == 'not_loaded':
-            assert await hass.config_entries.async_setup(ap2_entry.entry_id)
-        await hass.async_block_till_done()
-        assert ap_entry.state.value == 'loaded'
+        assert all(entry.state.value == 'loaded' for entry in (main_entry, ap_entry, ap2_entry))
         entity_registry = er.async_get(hass)
         entity_id = entity_registry.async_get_entity_id('device_tracker', DOMAIN, UID)
         assert entity_id is not None
@@ -100,12 +118,21 @@ async def test_two_independent_aps_from_normal_setup(hass):
         main = hass.data[DOMAIN][main_entry.entry_id][UPDATER]
         ap = hass.data[DOMAIN][ap_entry.entry_id][UPDATER]
         ap2 = hass.data[DOMAIN][ap2_entry.entry_id][UPDATER]
+        coordinator = main if local_row else ap
+        assert tracker.coordinator is tracker._updater is coordinator
+        assert original.config_entry_id == host[0] == host[1] == host_entry.entry_id
+        assert CLIENT in coordinator.devices
+        now = updater_module._local_now()
         for parent, updater in [('', ap), (AP, main), (AP, ap2), (AP2, main),
                                 (AP2, ap), ('', main)]:
             row['parent'] = parent
-            await updater.async_refresh()
+            now += timedelta(seconds=1)
+            with patch.object(updater_module, '_local_now', return_value=now):
+                await updater.async_refresh()
             await hass.async_block_till_done()
             observed = hass.data[DOMAIN]['devices_cache'][CLIENT]
+            assert observed['association_confirmed']
+            assert observed['last_activity'] == tracker._device['last_activity'] == now.isoformat()
             assert observed['observed_router_mac'] == (parent or MAIN)
             assert str(observed['connection']) == '1'
             assert tuple(observed.get(k) for k in ('entry_id', 'updater_entry_id', 'router_mac')) == host
@@ -124,21 +151,61 @@ async def test_two_independent_aps_from_normal_setup(hass):
             assert current is not None and current.device_id == device_id
             assert device_registry.async_get(device_id).via_device_id == via
         assert not events
-        active_row = tracker._updater.devices[CLIENT]
-        last_seen = tracker._last_activity.read(str(active_row.get('last_activity')))
+        # AP forwarded its row to AP2, but the original host still drives presence.
+        assert CLIENT in main.devices and CLIENT in ap2.devices
+        assert CLIENT not in ap.devices
+        assert tracker.coordinator is tracker._updater is coordinator
+        assert (CLIENT in coordinator.devices) == local_row
+        cache = hass.data[DOMAIN]['devices_cache']
+        source = coordinator.devices if local_row else cache
+        assert source[CLIENT] is not tracker._device
+        assert main.devices[CLIENT] is not cache[CLIENT]
+        last_seen = tracker._last_activity.read(source[CLIENT]['last_activity'])
         assert last_seen
-        with patch('custom_components.miwifi.device_tracker.time.time', return_value=last_seen + tracker._stay_online - 1):
-            tracker._handle_coordinator_update()
-            assert tracker.is_connected
-        with patch('custom_components.miwifi.device_tracker.time.time', return_value=last_seen + tracker._stay_online + 1):
-            tracker._handle_coordinator_update()
-            assert not tracker.is_connected
-        await main.async_refresh()
-        await hass.async_block_till_done()
+
+        def check_presence(timestamp, connected):
+            # Tag only the expected input. An identical snapshot from the
+            # other path or the tracker's previous state must not pass.
+            with (
+                patch.dict(source[CLIENT], _presence_probe=sentinel.source),
+                patch.object(tracker, '_update_entry', wraps=tracker._update_entry) as update,
+                patch.object(device_tracker, 'time', SimpleNamespace(time=lambda: timestamp)),
+            ):
+                coordinator.async_update_listeners()
+                update.assert_called_once()
+                assert update.call_args.args[0]['_presence_probe'] is sentinel.source
+            assert tracker.available
+            assert tracker.is_connected is connected
+            assert hass.states.get(entity_id).state == ('home' if connected else 'not_home')
+
+        expires = last_seen + tracker._stay_online
+        check_presence(expires - 1, True)
+        check_presence(expires, True)
+        check_presence(expires + 1, False)
+
+        # A fresh principal census must revive presence even before the AP
+        # obtains a local row again. Keep the timestamp parser on the same clock.
+        now += timedelta(seconds=tracker._stay_online + 3)
+        clock = SimpleNamespace(time=lambda: expires + 3)
+        with (
+            patch.object(updater_module, '_local_now', return_value=now),
+            patch.object(helper, 'time', clock),
+            patch.object(device_tracker, 'time', clock),
+        ):
+            await main.async_refresh()
+            await hass.async_block_till_done()
+            assert (CLIENT in coordinator.devices) == local_row
+            assert cache[CLIENT]['last_activity'] == source[CLIENT]['last_activity'] == now.isoformat()
+            assert tracker._last_activity.read(cache[CLIENT]['last_activity']) == expires + 3
+            check_presence(expires + 3, True)
         # Presence is computed by the unchanged hosting coordinator listener.
         await tracker._updater.async_refresh()
         await hass.async_block_till_done()
         assert tracker.is_connected
+        assert tracker.coordinator is tracker._updater is coordinator
+        assert entity_registry.async_get(entity_id).device_id == device_id
+        assert device_registry.async_get(device_id).via_device_id == via
+        assert not events
         assert await hass.config_entries.async_reload(ap2_entry.entry_id)
         await hass.async_block_till_done()
         assert not hass.data[DOMAIN]['devices_cache'][CLIENT]['association_confirmed']
