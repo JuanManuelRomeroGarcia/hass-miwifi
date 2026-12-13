@@ -53,8 +53,11 @@ class MacReplacement:
                 trackers = [entry for entry in er.async_entries_for_device(
                     registry, device.id, include_disabled_entities=True
                 ) if entry.platform == DOMAIN and entry.domain == "device_tracker"]
-                for domain, identifier in device.identifiers:
-                    mac = _mac(identifier) if domain == DOMAIN else None
+                for identifier in device.identifiers:
+                    # Other integrations may expose malformed or nonstandard identifiers.
+                    if not isinstance(identifier, tuple) or len(identifier) != 2 or identifier[0] != DOMAIN:
+                        continue
+                    mac = _mac(identifier[1])
                     if not mac:
                         continue
                     pattern = re.compile(r"^miwifi-(?:.*-)?" + re.escape(mac) + r"(?:_\d+)?$", re.I)
