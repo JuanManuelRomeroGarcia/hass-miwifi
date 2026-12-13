@@ -3,6 +3,7 @@ import { LitElement, html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
 import { renderToggle, renderSelects, logToBackend } from "../pages/utils.js?v=__MIWIFI_VERSION__";
 import { localize } from "../translations/localize.js?v=__MIWIFI_VERSION__";
 import "./miwifi-mac-replacement.js?v=__MIWIFI_VERSION__";
+import "./miwifi-iot.js?v=__MIWIFI_VERSION__";
 
 const MIWIFI_VERSION = "__MIWIFI_VERSION__";
 const REPOSITORY = "JuanManuelRomeroGarcia/hass-miwifi";
@@ -28,6 +29,8 @@ export class MiWiFiSettingsPanel extends LitElement {
     // Radios (read-only form + working enable switch)
     radios: { state: true },      // { twoG, fiveG, game }
     _wifisLoaded: { state: true },
+    wifiUnified: { state: true },
+    radioIds: { state: true },
 
     // Show/Hide password per radio
     radioShowPwd: { state: true }, // { twoG:false, fiveG:false, game:false }
@@ -60,6 +63,9 @@ export class MiWiFiSettingsPanel extends LitElement {
 
     this.radios = { twoG: null, fiveG: null, game: null };
     this._wifisLoaded = false;
+    this.wifiUnified = null;
+    this.radioIds = {};
+    this._wifiOwner = null;
 
     this.radioShowPwd = { twoG: false, fiveG: false, game: false };
   }
@@ -80,6 +86,12 @@ export class MiWiFiSettingsPanel extends LitElement {
       });
       const w = res?.wifis;
       if (!w) throw new Error("invalid_response");
+      const normalize = value => String(value || "").toLowerCase().replace(/[:-]/g, "");
+      const mac = normalize(this.routerSensor?.attributes?.graph?.mac);
+      const matched = mac && [res.mac, res.graph_mac].some(value => normalize(value) === mac);
+      this._wifiOwner = matched ? mac : null;
+      this.wifiUnified = matched && typeof res.unified === "boolean" ? res.unified : null;
+      this.radioIds = matched ? (res.switches || {}) : {};
 
       const g = w.guest || {};
       const two = w["2g"] || null;
@@ -109,6 +121,7 @@ export class MiWiFiSettingsPanel extends LitElement {
       this.radios = { twoG: two, fiveG: five, game: game };
       this._wifisLoaded = true;
     } catch (err) {
+      this.wifiUnified = null; this.radioIds = {}; this._wifiOwner = null;
       try {
         const mainMac = this.routerSensor?.attributes?.graph?.mac?.toLowerCase()?.replace(/:/g, "_") || "";
         const guestSwitch = Object.values(this.hass.states).find(
@@ -302,7 +315,22 @@ export class MiWiFiSettingsPanel extends LitElement {
     return "/miwifi_static/assets/icon_panel.png";
   }
 
+  _profiledWifi() {
+    return this.routerSensor?.attributes?.router_capabilities?.unified_wifi === true;
+  }
+
+  _isUnifiedWifi() {
+    if (!this._profiledWifi()) return false;
+    const mac = String(this.routerSensor?.attributes?.graph?.mac || "").toLowerCase().replace(/[:-]/g, "");
+    return (mac && mac === this._wifiOwner && typeof this.wifiUnified === "boolean"
+      ? this.wifiUnified : this.routerSensor?.attributes?.wifi_unified) === true;
+  }
+
   _switchForRadioFromList(key, switches) {
+    const mac = String(this.routerSensor?.attributes?.graph?.mac || "").toLowerCase().replace(/[:-]/g, "");
+    const id = this._profiledWifi() && mac && mac === this._wifiOwner
+      ? this.radioIds[{twoG: "2g", fiveG: "5g", game: "game"}[key]] : null;
+    if (id) return this.hass?.states?.[id] || null;
     const byName = (sw) => (sw?.attributes?.friendly_name || sw?.entity_id || "").toLowerCase();
     const findGame = () =>
       switches.find((sw) =>
@@ -493,17 +521,29 @@ export class MiWiFiSettingsPanel extends LitElement {
     `;
   }
 
+  _renderUnifiedRadioDetails(key, w) {
+    if (!w) return "";
+    const title = {twoG: "wifi_title_24g", fiveG: "wifi_title_5g", game: "wifi_title_game"}[key];
+    return html`<details class="wifi-block"><summary>${localize(title)}</summary>
+      <p>${localize("wifi_channel")}: ${w.channel ?? "—"}</p>
+      <p>${localize("wifi_signal_strength")}: ${w.txpwr ?? w.txpower ?? "—"}</p>
+      ${w.bandwidth != null ? html`<p>${w.bandwidth}</p>` : ""}</details>`;
+  }
+
   _renderRadioBlock(key, swEntity, w, selects) {
+    const unified = this._isUnifiedWifi();
+    const available = !!swEntity && ["on", "off"].includes(swEntity.state);
+    if (unified && key !== "twoG") return this._renderUnifiedRadioDetails(key, w);
     const cfg = {
       twoG:  { title: localize("wifi_title_24g") || "2.4G Wi-Fi" },
       fiveG: { title: localize("wifi_title_5g")  || "5G Wi-Fi" },
       game:  { title: localize("wifi_title_game")|| "5G Gaming" },
     }[key];
 
-    const checked = swEntity ? swEntity.state === "on" : !!w?.enabled;
+    const checked = available ? swEntity.state === "on" : !!w?.enabled;
 
     const handleToggle = (e) => {
-      if (!swEntity) return;
+      if (!available) return;
       const entity_id = swEntity.entity_id;
       if (e.target.checked) {
         this.hass.callService("switch", "turn_on", { entity_id }).catch(console.error);
@@ -515,18 +555,18 @@ export class MiWiFiSettingsPanel extends LitElement {
     return html`
       <div class="wifi-block">
         <div class="header" style="display:flex; align-items:center; justify-content:space-between;">
-          <div class="wifi-title">${cfg.title}</div>
+          <div class="wifi-title">${unified ? localize("wifi_unified_control") : cfg.title}</div>
           <div class="switchline" title="${swEntity ? "" : (localize("ui_unavailable") || "Entity not found")}">
             <label>${localize("wifi_enable") || "Enable"}</label>
             <ha-switch
               .checked=${checked}
-              ?disabled=${!swEntity}
+              ?disabled=${!available}
               @change=${handleToggle}
             ></ha-switch>
           </div>
         </div>
         <div class="body">
-          ${this._renderReadonlyWifiForm(w, key, selects)}
+          ${this._renderReadonlyWifiForm(w, key, unified ? [] : selects)}
         </div>
       </div>
     `;
@@ -630,6 +670,7 @@ export class MiWiFiSettingsPanel extends LitElement {
 
         <div class="section">
           <h3>${localize("settings_wifi_config") || "Configuración Wi-Fi"}</h3>
+          ${this._isUnifiedWifi() ? html`<p class="note">${localize("wifi_unified_hint")}</p>` : ""}
           ${this._renderRadioBlock("twoG", sw24, this.radios.twoG, selects)}
           ${this._renderRadioBlock("fiveG", sw5, this.radios.fiveG, selects)}
           ${(swG || this.radios.game) ? this._renderRadioBlock("game", swG, this.radios.game, selects) : ""}
@@ -710,6 +751,8 @@ export class MiWiFiSettingsPanel extends LitElement {
             </div>
           ` : ""}
         </div>
+
+        ${this.routerSensor?.attributes?.router_capabilities?.iot_read ? html`<miwifi-iot .hass=${this.hass} .routerMac=${mainGraph.mac}></miwifi-iot>` : ""}
 
         <div class="section">
           <h3>${localize("settings_extra")}</h3>
