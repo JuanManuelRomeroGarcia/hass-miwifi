@@ -114,7 +114,7 @@ export async function renderMesh(hass) {
 
             const icon = getRouterImage(leaf.hardware);
             const capabilities = sensor?.attributes?.router_capabilities;
-            const unified = sensor?.attributes?.wifi_unified === true;
+            const unified = typeof sensor?.attributes?.wifi_unified === "boolean" ? sensor.attributes.wifi_unified : null;
 
             const switches = mac
               ? Object.values(hass.states).filter((e) =>

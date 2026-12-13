@@ -36,7 +36,10 @@ PROFILES = (
 def profile_for(data: dict) -> RouterProfile | None:
     model = str(data.get("model") or str(data.get("device_model", "")).split(".")[-1]).strip().lower()
     firmware = str(data.get("device_sw_version") or "").strip()
-    graph = (data.get("topo_graph") or {}).get("graph") or {}
+    topology = data.get("topo_graph")
+    graph = topology.get("graph") if isinstance(topology, dict) else None
+    if not isinstance(graph, dict):
+        return None
     for profile in PROFILES:
         if (model == profile.model and graph.get("is_main") is profile.is_main
                 and re.match(r"^" + re.escape(profile.firmware) + r"(?:\s|\(|$)", firmware)):

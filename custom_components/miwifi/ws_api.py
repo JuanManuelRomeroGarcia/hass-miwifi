@@ -276,6 +276,7 @@ def handle_get_download_url(hass: HomeAssistant, connection, msg) -> None:
     "type": "miwifi/get_wifis",
     
     "hide_sensitive": bool,
+    vol.Optional("router_mac"): str,
 })
 @websocket_api.require_admin  
 @websocket_api.async_response
@@ -283,7 +284,21 @@ async def websocket_get_wifis(hass: HomeAssistant, connection, msg) -> None:
     """Devuelve detalle de wifis (guest/2g/5g/game) consultando al router vía luci."""
     hide_sensitive = bool(msg.get("hide_sensitive", False))
 
-    updater = _pick_updater(hass)
+    # For verified profiles, bind the read to the exact selected router.
+    if "router_mac" in msg:
+        def normalize(value):
+            return str(value or "").lower().replace(":", "").replace("-", "")
+
+        mac = normalize(msg["router_mac"])
+        matches = [updater for _, updater in _profiled_routers(hass)
+                   if mac and mac in {normalize(_router_identity(updater)["mac"]),
+                                      normalize(_router_identity(updater)["graph_mac"])}]
+        if len(matches) != 1:
+            connection.send_error(msg["id"], "unsupported", "Router profile is not available.")
+            return
+        updater = matches[0]
+    else:
+        updater = _pick_updater(hass)
     if updater is None:
         connection.send_error(msg["id"], "no_updater", "No MiWiFi updater available.")
         return
@@ -424,7 +439,7 @@ async def websocket_get_wifis(hass: HomeAssistant, connection, msg) -> None:
     }
 
     from .router_capabilities import profile_for
-    profile = profile_for(updater.data or {})
+    profile = profile_for(getattr(updater, "data", None) or {})
     result = {"wifis": data}
     if profile and profile.unified_wifi:
         bsd = (details or {}).get("bsd")

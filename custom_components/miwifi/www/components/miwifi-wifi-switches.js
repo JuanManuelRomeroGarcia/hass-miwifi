@@ -36,7 +36,7 @@ class MiWiFiWifiSwitches extends LitElement {
     } catch { /* The topology flag remains a fallback; never guess from switch states. */ }
     finally { if (pendingReads.get(session) === pending) pendingReads.delete(session); }
   }
-  _isUnified() { return this._unified ?? this.unified === true; }
+  _isUnified() { return typeof this.unified === "boolean" ? this.unified : this._unified === true; }
   _band(sw) {
     const id = sw.entity_id;
     const registered = Object.entries(this._radioIds).find(([, entityId]) => entityId === id);

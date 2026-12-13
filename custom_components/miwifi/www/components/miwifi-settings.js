@@ -83,12 +83,15 @@ export class MiWiFiSettingsPanel extends LitElement {
       const res = await this.hass.callWS({
         type: "miwifi/get_wifis",
         hide_sensitive: !isAdmin,
+        ...(this._profiledWifi() && this.routerSensor?.attributes?.graph?.mac
+          ? {router_mac: this.routerSensor.attributes.graph.mac} : {}),
       });
       const w = res?.wifis;
       if (!w) throw new Error("invalid_response");
       const normalize = value => String(value || "").toLowerCase().replace(/[:-]/g, "");
       const mac = normalize(this.routerSensor?.attributes?.graph?.mac);
       const matched = mac && [res.mac, res.graph_mac].some(value => normalize(value) === mac);
+      if (this._profiledWifi() && !matched) throw new Error("router_identity_mismatch");
       this._wifiOwner = matched ? mac : null;
       this.wifiUnified = matched && typeof res.unified === "boolean" ? res.unified : null;
       this.radioIds = matched ? (res.switches || {}) : {};

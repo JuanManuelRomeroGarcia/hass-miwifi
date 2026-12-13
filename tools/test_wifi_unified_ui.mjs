@@ -21,7 +21,10 @@ for (const band of ["fiveG", "game"]) {
 }
 settings.routerSensor.attributes.wifi_unified = false;
 assert.ok(flatten(settings._renderRadioBlock("fiveG", primary, radio, [])).split('class="body"')[0].includes("<ha-switch"));
-settings.hass = {user: {is_admin: true}, states: {}, callWS: async () => ({unified: true, mac: "02:00:00:00:00:01", wifis: {"2g": radio, "5g": radio}})};
+settings.hass = {user: {is_admin: true}, states: {}, callWS: async message => {
+  assert.equal(message.router_mac, "02:00:00:00:00:01");
+  return {unified: true, mac: "02:00:00:00:00:01", wifis: {"2g": radio, "5g": radio}};
+}};
 await settings._fetchWifis();
 assert.equal(settings.wifiUnified, true);
 assert.ok(!flatten(settings._renderRadioBlock("fiveG", primary, radio, [])).split('class="body"')[0].includes("<ha-switch"));
@@ -58,6 +61,7 @@ assert.ok(!flatten(controls.render()).includes("wifi_unified_hint"));
 assert.equal(toggles.filter(row => row.id.includes("00_03_")).length, 3);
 assert.equal(toggles.find(row => row.id.includes("00_02_")).label, "wifi_unified_control");
 // Real HA entity IDs are slugified display names, unlike the old synthetic keys.
+controls.unified = null;
 controls._unified = true;
 controls.switches = ["2_4g", "5g", "5g_game"].map(band => ({entity_id: `switch.miwifi_node_wifi_${band}`, state: "on"}));
 assert.equal(controls._switches().length, 1);

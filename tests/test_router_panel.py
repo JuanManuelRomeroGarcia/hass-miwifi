@@ -134,3 +134,33 @@ async def test_unknown_firmware_and_role_do_not_query():
         updater.luci.get.assert_not_awaited()
         updater.entry_id = "unsupported"
         assert "router_capabilities" not in MiWifiTopologyGraphSensor(updater).extra_state_attributes
+
+
+async def test_profiled_wifi_read_targets_the_selected_router(hass, hass_ws_client):
+    from custom_components.miwifi.router_capabilities import profile_for
+
+    first, second = router("rc01", True), router("rc06")
+    entries = [MockConfigEntry(domain=DOMAIN), MockConfigEntry(domain=DOMAIN)]
+    hass.data[DOMAIN] = {}
+    for i, (entry, updater) in enumerate(zip(entries, (first, second)), 1):
+        entry.add_to_hass(hass)
+        updater.entry_id = entry.entry_id
+        updater.data["device_mac_address"] = f"02:00:00:00:00:0{i}"
+        updater.luci.wifi_diag_detail_all = AsyncMock(return_value={"info": []})
+        updater.luci.wifi_detail_all = AsyncMock(return_value={"info": [], "bsd": i - 1})
+        hass.data[DOMAIN][entry.entry_id] = {UPDATER: updater}
+        assert profile_for(updater.data)
+    websocket_api.async_register_command(hass, ws_api.websocket_get_wifis)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "miwifi/get_wifis", "hide_sensitive": True,
+                            "router_mac": "02:00:00:00:00:02"})
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["mac"] == "02:00:00:00:00:02"
+    assert response["result"]["unified"] is True
+    first.luci.wifi_detail_all.assert_not_awaited()
+    second.luci.wifi_detail_all.assert_awaited_once()
+    await client.send_json({"id": 2, "type": "miwifi/get_wifis", "hide_sensitive": True,
+                            "router_mac": "02:00:00:00:00:99"})
+    assert not (await client.receive_json())["success"]
+    second.luci.wifi_detail_all.assert_awaited_once()
