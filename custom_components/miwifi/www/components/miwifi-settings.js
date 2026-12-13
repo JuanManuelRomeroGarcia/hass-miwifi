@@ -1,6 +1,6 @@
 import { getRouterImage } from "../pages/utils.js?v=__MIWIFI_VERSION__";
 import { LitElement, html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
-import { renderToggle, renderSelects, logToBackend } from "../pages/utils.js?v=__MIWIFI_VERSION__";
+import { renderToggle, renderSelects, logToBackend, formatWifiEncryption } from "../pages/utils.js?v=__MIWIFI_VERSION__";
 import { localize } from "../translations/localize.js?v=__MIWIFI_VERSION__";
 import "./miwifi-mac-replacement.js?v=__MIWIFI_VERSION__";
 import "./miwifi-iot.js?v=__MIWIFI_VERSION__";
@@ -471,7 +471,7 @@ export class MiWiFiSettingsPanel extends LitElement {
       <div class="row">
         <mw-input>
           <label>${localize("wifi_encryption") || "Encryption"}</label>
-          <input type="text" .value=${w.encryption || "-"} readonly />
+          <input type="text" .value=${formatWifiEncryption(w.encryption)} readonly />
         </mw-input>
 
         <mw-input>

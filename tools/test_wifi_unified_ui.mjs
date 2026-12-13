@@ -8,6 +8,13 @@ const context = vm.createContext({html: (strings, ...values) => ({strings, value
 const read = path => fs.readFileSync(path, "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, "");
 vm.runInContext(read("custom_components/miwifi/www/pages/utils.js"), context);
 vm.runInContext(read("custom_components/miwifi/www/components/miwifi-settings.js") + "\nglobalThis.Settings = MiWiFiSettingsPanel;", context);
+for (const [suffix, band] of [["2_4g", "24g"], ["5g", "5g"], ["5g_game", "game"], ["5_0_game", "game"]]) {
+  for (const [kind, label] of [["channel", "wifi_channel"], ["signal_strength", "wifi_signal_strength"]]) {
+    const entity = {entity_id: `select.miwifi_node_wifi_${suffix}_${kind}_2`, attributes: {friendly_name: "rc06 Wifi"}};
+    assert.equal(context.wifiSelectLabel(entity), `wifi_title_${band} · ${label}`);
+  }
+}
+assert.equal(context.wifiSelectLabel({entity_id: "select.other", attributes: {friendly_name: "Custom"}}), "Custom");
 const settings = new context.Settings();
 settings.hass = {states: {}};
 settings.routerSensor = {attributes: {wifi_unified: true, router_capabilities: {unified_wifi: true}, graph: {mac: "02:00:00:00:00:01"}}};

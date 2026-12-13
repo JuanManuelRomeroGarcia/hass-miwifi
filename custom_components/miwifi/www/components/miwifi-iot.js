@@ -1,6 +1,8 @@
 import { LitElement, html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
 import { localize } from "../translations/localize.js?v=__MIWIFI_VERSION__";
 
+import { formatWifiEncryption } from "../pages/utils.js?v=__MIWIFI_VERSION__";
+
 class MiWiFiIot extends LitElement {
   static properties = {hass: {}, routerMac: {}, snapshot: {state: true}, busy: {state: true}, error: {state: true}};
   constructor() { super(); this.snapshot = null; this.busy = false; this.error = ""; this._attempted = false; this._epoch = 0; this._snapshotMac = null; }
@@ -33,7 +35,7 @@ class MiWiFiIot extends LitElement {
         ${this.snapshot.bands.map((band, index) => html`<div class="wifi-block">
           <h4>${localize(index === 0 ? "wifi_title_24g" : "wifi_title_5g")}</h4>
           <div class="row"><mw-input><label>${localize("guest_ssid")}</label><input readonly .value=${band.ssid} /></mw-input>
-          <mw-input><label>${localize("guest_encryption")}</label><input readonly .value=${band.encryption} /></mw-input></div>
+          <mw-input><label>${localize("guest_encryption")}</label><input readonly .value=${formatWifiEncryption(band.encryption)} /></mw-input></div>
         </div>`)}
       ` : ""}
       <div class="right"><button class="miwifi-button" ?disabled=${this.busy} @click=${() => this._load()}>${localize(this.busy ? "ui_loading" : "ui_reload")}</button></div>
