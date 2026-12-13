@@ -2512,6 +2512,10 @@ class LuciUpdater(DataUpdateCoordinator):
 
                         if containment:
                             containment.overlay(self.hass, self._entry_id, device)
+                            # The principal overlays a separate copy below. Mark
+                            # the AP's copy before its tracker platform sees it.
+                            if device.get(ATTR_TRACKER_UPDATER_ENTRY_ID) in containment.aliases.values():
+                                device[ATTR_TRACKER_IS_RESTORED] = True
 
                         integration[UPDATER].devices[mac] = device
 

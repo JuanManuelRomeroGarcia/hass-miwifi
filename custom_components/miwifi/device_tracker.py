@@ -418,6 +418,50 @@ CONFIGURATION_PORTS: Final = [80, 443]
 RESTORED_HOLD_MAX: Final = 300
 
 
+async def _async_restore_ap_trackers(hass, entry, updater, add_device):
+    """Replay the principal's restored rows missed by a late AP platform."""
+    if not entry.options.get('independent_ap_confirmed') or not get_config_value(
+        entry, CONF_IS_TRACK_DEVICES, True
+    ):
+        return
+
+    from .ownership_containment import manager_for
+    from .purged_clients import get_purged_clients
+
+    host = entry.entry_id
+    group = manager_for(hass, host)
+    if not group or host not in group.aliases.values():
+        return
+    domain = hass.data[DOMAIN]
+    principal = domain.get(group.principal, {}).get(UPDATER)
+    if principal is None:
+        return
+
+    registry = er.async_get(hass)
+    for mac, row in list(principal.devices.items()):
+        if not (row.get(ATTR_TRACKER_IS_RESTORED) and row.get('_independent_containment')
+                and row.get(ATTR_TRACKER_UPDATER_ENTRY_ID) == host):
+            continue
+        if await get_purged_clients(hass).async_blocked(mac):
+            continue
+        # A poll, purge or reload may have won while checking suppression.
+        if (manager_for(hass, host) is not group
+                or domain.get(group.principal, {}).get(UPDATER) is not principal
+                or domain.get(host, {}).get(UPDATER) is not updater):
+            return
+        uid = f'{DOMAIN}-{mac.lower()}'
+        cached = domain.get('devices_cache', {}).get(mac)
+        if (principal.devices.get(mac) is not row or not row.get(ATTR_TRACKER_IS_RESTORED)
+                or mac in updater.devices or uid in domain.get('device_tracker_entities', {})
+                or (cached is not None and not cached.get(ATTR_TRACKER_IS_RESTORED))):
+            continue
+        entity_id = registry.async_get_entity_id('device_tracker', DOMAIN, uid)
+        entity = registry.async_get(entity_id) if entity_id else None
+        if entity and not entity.disabled and entity.config_entry_id == host:
+            # Use the normal cache fallback. Do not invent a local AP sighting.
+            add_device(row)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -645,6 +689,9 @@ async def async_setup_entry(
         async_remove_empty_client_device(hass, device_id)
 
     async_dispatcher_connect(hass, SIGNAL_PURGE_DEVICE, _handle_purge)
+
+    await _async_restore_ap_trackers(hass, config_entry, updater, add_device)
+
 
 class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
     """MiWifi device tracker entry."""
