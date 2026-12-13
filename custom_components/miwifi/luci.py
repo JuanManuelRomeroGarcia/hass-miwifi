@@ -902,6 +902,10 @@ class LuciClient:
         if is_only_log:
             return
 
+        if path.split("?", 1)[0] in ("xqnetwork/get_iotwifi_info", "xqnetwork/set_iotwifi_info"):
+            # This endpoint contains Wi-Fi keys; do not retain its response.
+            return
+
         if isinstance(content, BaseException):
             _content = type(content).__name__
         elif isinstance(content, (dict, list)):
