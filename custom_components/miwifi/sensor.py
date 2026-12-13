@@ -810,7 +810,16 @@ class MiWifiTopologyGraphSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         """Return the topology graph as attributes."""
-        return self._updater.data.get("topo_graph", {})
+        from .router_capabilities import public_capabilities
+
+        attributes = dict(self._updater.data.get("topo_graph") or {})
+        capabilities = public_capabilities(self._updater.data)
+        if capabilities:
+            attributes["router_capabilities"] = capabilities
+            unified = self._updater.data.get("dual_band")
+            if capabilities["unified_wifi"] and isinstance(unified, bool):
+                attributes["wifi_unified"] = unified
+        return attributes
 
     async def async_update(self) -> None:
         """No polling, data is pushed from coordinator."""

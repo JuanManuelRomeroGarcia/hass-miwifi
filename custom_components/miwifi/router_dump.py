@@ -71,6 +71,14 @@ READ_QUERIES = (
 
 def _queries(data: dict, full: bool, selected: set[str]) -> list[ReadQuery]:
     queries = [q for q in READ_QUERIES if full or selected.intersection(q.sections)]
+    # Optional scoped reads; ordinary dumps retain their existing catalogue.
+    if "router_specific" in selected:
+        from .router_capabilities import profile_for
+
+        profile = profile_for(data)
+        if profile:
+            queries.extend(ReadQuery(key, path, ("router_specific",))
+                           for key, path in profile.reads)
     if full:
         try:
             adapters = min(4, max(1, int(data.get("wifi_adapter_length") or 2)))
