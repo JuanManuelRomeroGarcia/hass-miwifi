@@ -9,7 +9,7 @@ import contextlib
 from .logger import _LOGGER
 from .notifier import MiWiFiNotifier
 from .miwifi_utils import parse_memory_to_mb
-from .ownership_containment import manager_for
+from .ownership_containment import configured_group, manager_for
 from .cpe_ipv6 import is_cb0401v2
 from collections import defaultdict
 
@@ -98,6 +98,7 @@ from .const import (
     ATTR_UPDATE_TITLE,
     ATTR_WIFI_ADAPTER_LENGTH,
     ATTR_WIFI_DATA_FIELDS,
+    CONF_ACTIVITY_DAYS,
     DEFAULT_ACTIVITY_DAYS,
     DEFAULT_CALL_DELAY,
     DEFAULT_MANUFACTURER,
@@ -2442,6 +2443,13 @@ class LuciUpdater(DataUpdateCoordinator):
                 continue
             if mac in self.devices:
                 continue
+            if device.get("_independent_containment"):
+                # Check expiry before forwarding to an already loaded AP.
+                aliases = configured_group(self.hass).get(self._entry_id, {})
+                if "_independent_store_source" in device and not aliases:
+                    continue
+                if aliases and not self._valid_group_record(mac, device, aliases):
+                    continue
 
             # A store can hold a node's MAC, saved while the node was listed as
             # a client; restoring it would recreate a client that never comes online.
@@ -3271,17 +3279,76 @@ class LuciUpdater(DataUpdateCoordinator):
 
         return devices
 
-    async def _async_save_devices(self) -> None:
-        """Async save devices to Store"""
+    def _valid_group_record(self, mac: str, device: dict, aliases: dict) -> bool:
+        """Check group membership and retention even before the AP starts."""
+        host = device.get(ATTR_TRACKER_ENTRY_ID)
+        if (not device.get("_independent_containment")
+                or device.get(ATTR_TRACKER_MAC) != mac
+                or device.get(ATTR_TRACKER_UPDATER_ENTRY_ID) != host
+                or (host != self._entry_id and host not in aliases.values())):
+            return False
+        try:
+            last = datetime.strptime(device.get(ATTR_TRACKER_LAST_ACTIVITY), "%Y-%m-%dT%H:%M:%S")
+            age = (_local_now() - last).days
+        except (TypeError, ValueError):
+            return False
+        if self._activity_days and age > self._activity_days:
+            return False
+        from .helper import get_config_value
 
-        if (
-            self._store is None
-            or (self.is_repeater and not self.is_force_load)
-            or len(self.devices) == 0
-        ):
+        source = device.get("_independent_store_source", self._entry_id)
+        for member in {host, source} - {self._entry_id}:
+            if member not in aliases.values():
+                return False
+            entry = self.hass.config_entries.async_get_entry(member)
+            limit = get_config_value(entry, CONF_ACTIVITY_DAYS, DEFAULT_ACTIVITY_DAYS)
+            if limit and age > limit:
+                return False
+        return True
+
+    async def _async_save_devices(self) -> None:
+        """Use the principal's existing store for independent AP observations."""
+        if self._store is None or (self.is_repeater and not self.is_force_load):
             return
 
-        await self._store.async_save(self.devices)
+        # Stop callbacks invalidate the live manager in either order. The
+        # configured group still checks consent, membership and Mesh vetoes.
+        aliases = configured_group(self.hass).get(self._entry_id)
+        if not aliases:
+            if self.devices:
+                await self._store.async_save(self.devices)
+            return
+
+        # Merge at shutdown without adding AP sightings to the live census.
+        # The shared cache can outlive a removed row, so never save from it.
+        snapshot = dict(self.devices)
+        for entry_id in sorted(aliases.values()):
+            ap = self.hass.data[DOMAIN].get(entry_id, {}).get(UPDATER)
+            if ap is None or ap.is_force_load:
+                continue
+            for mac, row in ap.devices.items():
+                if row.get(ATTR_TRACKER_IS_RESTORED) or not row.get("_independent_containment"):
+                    continue
+                candidate = dict(row, _independent_store_source=entry_id)
+                if not self._valid_group_record(mac, candidate, aliases):
+                    continue
+                previous = snapshot.get(mac)
+                if previous is not None and (
+                    not previous.get("_independent_containment")
+                    or (previous.get(ATTR_TRACKER_LAST_ACTIVITY) or "") >= row[ATTR_TRACKER_LAST_ACTIVITY]
+                ):
+                    continue
+                snapshot[mac] = candidate
+
+        for mac, row in list(snapshot.items()):
+            if not row.get("_independent_containment"):
+                continue
+            if (not self._valid_group_record(mac, row, aliases)
+                    or await get_purged_clients(self.hass).async_blocked(mac)):
+                del snapshot[mac]
+                continue
+            snapshot[mac] = dict(row, association_confirmed=False)
+        await self._store.async_save(snapshot)
 
     async def _async_prepare_topo(self) -> None:
         """Prepare topology graph information.

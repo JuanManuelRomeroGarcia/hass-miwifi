@@ -162,6 +162,38 @@ async def test_restart_preserves_tracker_registry_identity(hass_storage, ap_firs
             assert tracker.is_connected
 
 
+async def start_in_order(second, main, ap, ap_first):
+    entries = [MockConfigEntry(domain=DOMAIN, entry_id=e.entry_id, title=e.title,
+                               data=e.data, options=e.options) for e in (main, ap)]
+    if ap_first:
+        entries.reverse()
+    for entry in entries:
+        entry.add_to_hass(second)
+    # Delay registration of the second coordinator until the first
+    # has finished restoring. HA can otherwise set up both concurrently.
+    ready = asyncio.Event()
+    setup = miwifi.async_setup_entry
+    restore = updater.LuciUpdater._async_prepare_device_restore
+
+    async def ordered_setup(hass, entry):
+        if entry.entry_id != entries[0].entry_id:
+            await asyncio.wait_for(ready.wait(), timeout=20)
+        return await setup(hass, entry)
+
+    async def restored(node, data):
+        await restore(node, data)
+        if node._entry_id == entries[0].entry_id:
+            ready.set()
+
+    with patch.object(miwifi, 'async_setup_entry', ordered_setup), patch.object(
+        updater.LuciUpdater, '_async_prepare_device_restore', restored
+    ):
+        for entry in entries:
+            if entry.state.value == 'not_loaded':
+                assert await second.config_entries.async_setup(entry.entry_id)
+            await second.async_block_till_done()
+
+
 @pytest.mark.parametrize('ap_first', [False, True], ids=['principal-first', 'ap-first'])
 async def test_absent_client_restored_on_registered_ap(hass_storage, ap_first):
     """Only the principal saves the row, but the AP owns the registered tracker."""
@@ -193,28 +225,6 @@ async def test_absent_client_restored_on_registered_ap(hass_storage, ap_first):
 
         main_api.device_list.side_effect = ap_api.device_list.side_effect = lambda: empty
         async with isolated_hass() as second:
-            entries = [MockConfigEntry(domain=DOMAIN, entry_id=e.entry_id, title=e.title,
-                                       data=e.data, options=e.options) for e in (main, ap)]
-            if ap_first:
-                entries.reverse()
-            for entry in entries:
-                entry.add_to_hass(second)
-            # Delay registration of the second coordinator until the first
-            # has finished restoring. HA can otherwise set up both concurrently.
-            ready = asyncio.Event()
-            setup = miwifi.async_setup_entry
-            restore = updater.LuciUpdater._async_prepare_device_restore
-
-            async def ordered_setup(hass, entry):
-                if entry.entry_id != entries[0].entry_id:
-                    await asyncio.wait_for(ready.wait(), timeout=20)
-                return await setup(hass, entry)
-
-            async def restored(node, data):
-                await restore(node, data)
-                if node._entry_id == entries[0].entry_id:
-                    ready.set()
-
             changes = []
 
             def record(event):
@@ -223,13 +233,8 @@ async def test_absent_client_restored_on_registered_ap(hass_storage, ap_first):
 
             second.bus.async_listen('entity_registry_updated', record)
             second.bus.async_listen('device_registry_updated', record)
-            with patch.object(miwifi, 'async_setup_entry', ordered_setup), patch.object(
-                updater.LuciUpdater, '_async_prepare_device_restore', restored
-            ), patch('custom_components.miwifi.device_tracker.MiWiFiNewDeviceNotifier.async_notify_new_device') as notify:
-                for entry in entries:
-                    if entry.state.value == 'not_loaded':
-                        assert await second.config_entries.async_setup(entry.entry_id)
-                    await second.async_block_till_done()
+            with patch.object(device_tracker.MiWiFiNewDeviceNotifier, "async_notify_new_device") as notify:
+                await start_in_order(second, main, ap, ap_first)
                 notify.assert_not_called()
             domain = second.data[DOMAIN]
             principal = domain[main.entry_id]['updater']
@@ -306,3 +311,167 @@ async def test_pending_ap_restore_respects_suppression_and_live_rows(hass):
         received.clear()
         await device_tracker._async_restore_ap_trackers(hass, ap, host, received.append)
         assert not received
+
+
+@pytest.mark.parametrize("ap_first", [False, True], ids=["principal-first", "ap-first"])
+async def test_ap_observations_survive_shutdown_and_restart(hass_storage, ap_first):
+    """Both stable hosts survive when only the AP saw the clients last."""
+    other = "02:00:00:00:00:31"
+    clients = [CLIENT, other]
+    uids = [f"{DOMAIN}-{mac.lower()}" for mac in clients]
+    empty = {"code": 0, "list": []}
+    first_seen = updater._local_now() - timedelta(hours=2)
+    last_seen = first_seen + timedelta(hours=1)
+    async with pilot() as (main, ap, main_api, ap_api, row, _):
+        # Establish a principal-hosted tracker before it disappears.
+        with patch.object(updater, "_local_now", return_value=first_seen):
+            async with isolated_hass() as first:
+                await start_in_order(first, main, ap, False)
+                initial = first.data[DOMAIN]["device_tracker_entities"][uids[0]]
+                assert initial.coordinator._entry_id == main.entry_id
+                initial.coordinator.async_update_listeners()
+                assert first.states.get(initial.entity_id).state == "not_home"
+
+        main_api.device_list.side_effect = lambda: empty
+        # Run the real shutdown callbacks in opposite orders, independently
+        # of HA's scheduling of the per-entry stop listeners.
+        stop = updater.LuciUpdater.async_stop
+        stopped = asyncio.Event()
+        first_stop = ap.entry_id if ap_first else main.entry_id
+
+        async def ordered_stop(node, *args, **kwargs):
+            if node._entry_id != first_stop:
+                await asyncio.wait_for(stopped.wait(), timeout=20)
+            await stop(node, *args, **kwargs)
+            if node._entry_id == first_stop:
+                stopped.set()
+
+        with patch.object(updater.LuciUpdater, "async_stop", ordered_stop):
+            async with isolated_hass() as second:
+                await start_in_order(second, main, ap, False)
+                domain = second.data[DOMAIN]
+                principal = domain[main.entry_id]["updater"]
+                host = domain[ap.entry_id]["updater"]
+                assert principal.devices[CLIENT]["is_restored"]
+                ap_only = dict(row, mac=other, ip=[{"active": 1, "ip": "192.0.2.31"}])
+                ap_api.device_list.side_effect = lambda: {"code": 0, "list": copy.deepcopy([row, ap_only])}
+                with patch.object(updater, "_local_now", return_value=last_seen):
+                    await host.async_refresh()
+                    await second.async_block_till_done()
+                principal.async_update_listeners()
+                host.async_update_listeners()
+                assert not principal.devices
+                assert all(mac in host.devices for mac in clients)
+                trackers = [domain["device_tracker_entities"][uid] for uid in uids]
+                assert [t.coordinator for t in trackers] == [principal, host]
+                ids = [t.entity_id for t in trackers]
+                device_ids = [er.async_get(second).async_get(e).device_id for e in ids]
+                parents = [dr.async_get(second).async_get(d).via_device_id for d in device_ids]
+                assert all(second.states.get(e).state == "not_home" for e in ids)
+        assert stopped.is_set()
+        saved = hass_storage["miwifi/192.0.2.1.json"]["data"]
+        assert set(saved) == set(clients)
+        assert saved[CLIENT]["first_seen"] == first_seen.isoformat()
+        assert all(saved[mac]["last_activity"] == last_seen.isoformat() for mac in clients)
+        assert not any(saved[mac].get("association_confirmed") for mac in clients)
+
+        ap_api.device_list.side_effect = lambda: empty
+        async with isolated_hass() as third:
+            with patch.object(device_tracker.MiWiFiNewDeviceNotifier, "async_notify_new_device") as notify:
+                await start_in_order(third, main, ap, ap_first)
+                domain = third.data[DOMAIN]
+                restored = [domain["device_tracker_entities"][uid] for uid in uids]
+                for i, t in enumerate(restored):
+                    expected = (main, ap)[i].entry_id
+                    assert t.coordinator is t._updater is domain[expected]["updater"]
+                    assert t.available and t._device["is_restored"]
+                    assert t._device["last_activity"] == last_seen.isoformat()
+                    assert not t.extra_state_attributes["association_confirmed"]
+                    assert third.states.get(ids[i]).state == "not_home"
+                changes = []
+
+                def record(event):
+                    if event.data.get("entity_id") in ids or event.data.get("device_id") in device_ids:
+                        changes.append(event.data["action"])
+
+                third.bus.async_listen("entity_registry_updated", record)
+                third.bus.async_listen("device_registry_updated", record)
+                main_api.device_list.side_effect = lambda: {"code": 0, "list": copy.deepcopy([row, ap_only])}
+                await domain[main.entry_id]["updater"].async_refresh()
+                domain[ap.entry_id]["updater"].async_update_listeners()
+                await third.async_block_till_done()
+                notify.assert_not_called()
+                for i, t in enumerate(restored):
+                    assert t is domain["device_tracker_entities"][uids[i]]
+                    assert t.entity_id == ids[i]
+                    assert third.states.get(t.entity_id).state == "home"
+                    assert er.async_get(third).async_get(ids[i]).device_id == device_ids[i]
+                    assert dr.async_get(third).async_get(device_ids[i]).via_device_id == parents[i]
+                assert not changes
+
+
+async def test_independent_snapshot_filters_and_vetoes(hass):
+    """Keep only current rows. Recheck suppression and eligibility on reload."""
+    async with pilot() as (main, ap, *_):
+        main.add_to_hass(hass)
+        ap.add_to_hass(hass)
+        principal, host = [
+            updater.LuciUpdater(hass, e.data['ip_address'], 'test', entry_id=e.entry_id)
+            for e in (main, ap)
+        ]
+        domain = hass.data.setdefault(DOMAIN, {})
+        for node in (principal, host):
+            domain[node._entry_id] = {'updater': node, 'ip_address': node.ip}
+        host.data[updater.ATTR_SENSOR_MODE] = updater.Mode.ACCESS_POINT
+        now = updater._local_now()
+        valid = dict(mac=CLIENT, entry_id=ap.entry_id, updater_entry_id=ap.entry_id,
+                     last_activity=now.isoformat(), first_seen=now.isoformat(),
+                     _independent_containment=True, association_confirmed=True)
+        purged, expired, old = ('02:00:00:00:00:41', '02:00:00:00:00:42', '02:00:00:00:00:43')
+        host.devices = {
+            CLIENT: valid,
+            purged: dict(valid, mac=purged),
+            expired: dict(valid, mac=expired, last_activity=(now - timedelta(days=31)).isoformat()),
+            old: dict(valid, mac=old, is_restored=True),
+        }
+        await get_purged_clients(hass).async_mark({purged})
+        await principal._async_save_devices()
+        saved = await principal._store.async_load()
+        assert set(saved) == {CLIENT}
+        assert not saved[CLIENT]['association_confirmed'] and valid['association_confirmed']
+        assert not principal.devices
+        await host._async_save_devices()
+        assert await host._store.async_load() is None
+
+        # A saved row can expire or be retired by MAC replacement while offline.
+        host.devices.clear()
+        with patch.object(updater, '_local_now', return_value=now + timedelta(days=31)):
+            await principal._async_prepare_device_restore({})
+        assert not principal.devices and not host.devices
+        hass.config_entries.async_update_entry(ap, options={**ap.options, 'activity_days': 1})
+        with patch.object(updater, '_local_now', return_value=now + timedelta(days=2)):
+            await principal._async_prepare_device_restore({})
+        assert not principal.devices and not host.devices
+        for mixed in (True, False):
+            if mixed:
+                principal.data['topo_graph'] = {'graph': {'ip': principal.ip, 'leafs': [{'ip': host.ip, 'mode': 3}]}}
+            else:
+                principal.data.clear()
+                hass.config_entries.async_update_entry(ap, options={**ap.options, 'independent_ap_confirmed': False})
+            await principal._async_prepare_device_restore({})
+            assert not principal.devices and not host.devices
+            host.devices[CLIENT] = valid
+            native = {'native': {'mac': 'native'}}
+            principal.devices = dict(native)
+            await principal._async_save_devices()
+            assert await principal._store.async_load() == native
+            principal.devices.clear()
+            host.devices.clear()
+            await principal._store.async_save(saved)
+
+        hass.config_entries.async_update_entry(ap, options={**ap.options, 'independent_ap_confirmed': True})
+        await get_purged_clients(hass).async_mark({CLIENT})
+        await principal._async_prepare_device_restore({})
+        assert not principal.devices and not host.devices
+        await principal._async_save_devices()
+        assert await principal._store.async_load() == {}
