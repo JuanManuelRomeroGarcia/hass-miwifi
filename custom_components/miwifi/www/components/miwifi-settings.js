@@ -91,7 +91,7 @@ export class MiWiFiSettingsPanel extends LitElement {
       const safePwd = isAdmin && typeof g.password === "string" ? g.password : "";
 
       this.guestOrig = {
-        enabled: !!g.enabled,
+        enabled: ["1", "true", "on", "yes"].includes(String(g.status ?? g.enabled).trim().toLowerCase()),
         ssid: g.ssid || "",
         encryption: g.encryption || "psk2",
         hidden,
