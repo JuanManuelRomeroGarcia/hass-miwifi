@@ -48,3 +48,44 @@ def test_all_devices_accepts_both_registry_shapes() -> None:
     rows = {"a": first, "b": second}
     legacy = SimpleNamespace(devices=rows, async_get=rows.get)
     assert all_devices(legacy) == [first, second]
+
+
+@pytest.mark.parametrize("rules", [
+    {"watch": ["Watch"]},
+    {"watch": ["Watch"], "phone": ["Phone"]},
+])
+async def test_configure_ignores_malformed_identifiers(hass, rules):
+    """#409: unrelated malformed identifiers cannot prevent saving MAC rules."""
+    other = "02:00:00:00:00:32"
+    devices = [
+        SimpleNamespace(id="unrelated", name="Unrelated", identifiers={("other",)}),
+        SimpleNamespace(id="watch", name="Watch", identifiers={
+            ("miwifi", OLD.lower()), (), ("miwifi",),
+            ("miwifi", other, "extra"), ("other", other),
+            ("miwifi", "invalid"), "miwifi",
+        }),
+    ]
+    trackers = [
+        SimpleNamespace(platform="miwifi", domain="device_tracker",
+                        unique_id=f"miwifi-{mac.lower()}", original_name="Watch")
+        for mac in (OLD, other)
+    ]
+
+    def entries_for_device(registry, device_id, **kwargs):
+        return trackers if device_id == "watch" else []
+
+    manager = get_mac_replacement(hass)
+    with (
+        patch("custom_components.miwifi.mac_replacement.all_devices", return_value=devices),
+        patch.object(er, "async_entries_for_device", side_effect=entries_for_device),
+    ):
+        await manager.async_configure(rules, [])
+
+    expected = {"watch": {"names": ["watch"], "macs": [OLD]}}
+    if "phone" in rules:
+        expected["phone"] = {"names": ["phone"], "macs": []}
+    assert manager._groups == expected
+    assert await manager._store.async_load() == expected
+    assert await manager.async_configuration() == {
+        key: value["names"] for key, value in expected.items()
+    }
