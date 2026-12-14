@@ -368,3 +368,94 @@ def test_external_router_cannot_overwrite_managed_copy():
     assert outsider._mass_update_device({'mac': CLIENT}, {'192.0.2.1': {'updater': target}})
     assert target.devices[CLIENT]['entry_id'] == 'outside'
     assert target.devices[CLIENT]['connection'] == Connection.LAN
+
+
+async def test_ap_quality_has_its_own_deadline(hass, monkeypatch, request):
+    from homeassistant.core import callback
+    from homeassistant.components.sensor import SensorEntityDescription
+
+    import custom_components.miwifi.ownership_containment as containment
+    from custom_components.miwifi.sensor import KEY_SIGNAL_QUALITY, MiWifiDeviceAttributeSensor
+
+    now = 10.0
+    monkeypatch.setattr(containment, 'monotonic', lambda: now)
+    context_hass, manager, main, row = confirmed_context()
+    request.addfinalizer(manager.invalidate)
+    hass.data[DOMAIN] = context_hass.data[DOMAIN]
+    monkeypatch.setattr(containment, 'configured_group', lambda _: {'main': {AP: 'ap'}})
+    main.hass = hass
+    main.async_add_listener = Mock()
+    domain = hass.data[DOMAIN]
+    ap = SimpleNamespace(hass=hass, _entry_id='ap')
+    domain['ap'] = {'updater': ap}
+    client = {'mac': CLIENT, 'parent': AP, 'ip': [{'active': 1}]}
+
+    def census():
+        manager.observe(main, manager.begin(main), {'list': [client]})
+
+    census()
+    cached = manager.overlay(hass, 'main', row.copy())
+    domain['devices_cache'] = {CLIENT: cached}
+    main.devices = {CLIENT: cached.copy()}
+    tracker = SimpleNamespace(_device=cached.copy(), async_write_ha_state=Mock())
+    domain['device_tracker_entities'] = {CLIENT: tracker}
+    sensor = MiWifiDeviceAttributeSensor(main, cached, SensorEntityDescription(key=KEY_SIGNAL_QUALITY))
+    sensor.hass = hass
+    published = []
+
+    @callback
+    def write_sensor():
+        published.append(sensor.native_value)
+
+    monkeypatch.setattr(sensor, 'async_write_ha_state', write_sensor)
+    await sensor.async_added_to_hass()
+
+    def check(value):
+        expected = (value, '%', 'wifi_connect_devices') if value is not None else (None,) * 3
+        for data in (cached, tracker._device, main.devices[CLIENT],
+                     manager.overlay(hass, 'main', row.copy())):
+            assert data['association_confirmed']
+            assert (data['signal'], data['signal_unit'], data['signal_source']) == expected
+        assert sensor.native_value == {75: 'very_strong', 64: 'strong', None: None}[value]
+
+    now = 20.0
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 75})
+    check(75)
+    now = 80.0
+    census()
+    check(75)
+    assert published[-1] == sensor.native_value
+    old = manager.begin(ap)
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 101})
+    check(75)
+    assert 39 < manager.expiry_timer.when() - hass.loop.time() < 41
+    manager.expiry_timer.cancel()
+    tracker.async_write_ha_state.reset_mock()
+    now = 121.0
+    manager._expire(hass)
+    tracker.async_write_ha_state.assert_called_once()
+    check(None)
+    assert published[-1] is None
+    manager.publish_ap_radio(ap, old, {CLIENT: 82})
+    check(None)
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 64})
+    check(64)
+    assert published[-1] == sensor.native_value
+    client['parent'] = ''
+    census()
+    check(None)
+    client['parent'] = AP
+    census()
+    check(None)
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 75})
+    check(75)
+    main._resolve_connection = lambda _: Connection.WIFI_5_0
+    census()
+    check(None)
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 64})
+    check(64)
+    pending = manager.begin(ap)
+    invalidate_entry(hass, 'ap')
+    manager.publish_ap_radio(ap, pending, {CLIENT: 75})
+    assert not tracker._device['association_confirmed']
+    assert cached['signal'] is tracker._device['signal'] is published[-1] is None
