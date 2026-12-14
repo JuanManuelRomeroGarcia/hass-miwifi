@@ -180,7 +180,13 @@ def manager_for(hass, entry_id):
     return manager
 
 
-def _mark_unconfirmed(hass, members, clients):
+_NO_SIGNAL = (None, None, None)
+
+
+def _mark_unconfirmed(hass, members, clients, *, signal_only=False):
+    changes = dict.fromkeys(('signal', 'signal_unit', 'signal_source'))
+    if not signal_only:
+        changes['association_confirmed'] = False
     domain = hass.data.get(DOMAIN, {})
     for value in domain.values():
         updater = value.get('updater') if isinstance(value, dict) else None
@@ -188,16 +194,16 @@ def _mark_unconfirmed(hass, members, clients):
             continue
         for row in (getattr(updater, 'devices', {}) or {}).values():
             if isinstance(row, dict) and str(row.get('mac', '')).upper() in clients and row.get('_independent_containment'):
-                row['association_confirmed'] = False
+                row.update(changes)
     for row in domain.get('devices_cache', {}).values():
         if (isinstance(row, dict) and row.get('entry_id') in members
                 and str(row.get('mac', '')).upper() in clients and row.get('_independent_containment')):
-            row['association_confirmed'] = False
+            row.update(changes)
     for tracker in domain.get('device_tracker_entities', {}).values():
         row = getattr(tracker, '_device', {})
         if (row.get('entry_id') in members and str(row.get('mac', '')).upper() in clients
                 and row.get('_independent_containment') and row.get('association_confirmed')):
-            tracker._device = {**row, 'association_confirmed': False}
+            tracker._device = {**row, **changes}
             tracker.async_write_ha_state()
 
 
@@ -250,6 +256,7 @@ class Containment:
         self.aliases = aliases
         self.fingerprint = fingerprint
         self.decisions = {}
+        self.signals = {}
         self.hosts = {}
         self.sequence = 0
         self.purge_generation = 0
@@ -284,6 +291,7 @@ class Containment:
         for mac in macs:
             key = mac.strip().upper()
             self.decisions.pop(key, None)
+            self.signals.pop(key, None)
             self.hosts.pop(key, None)
             self.last.pop(key, None)
             self.owner_instances.pop(key, None)
@@ -294,6 +302,7 @@ class Containment:
             self.expiry_timer = None
         self.purge_generation += 1
         self.decisions.clear()
+        self.signals.clear()
         self.last.clear()
         self.source_instance = None
         self.owner_instances.clear()
@@ -320,6 +329,7 @@ class Containment:
             current = arbitrate(decision, None, relation, now=now)
             if decision.status is OwnershipStatus.CONFIRMED and current.status is OwnershipStatus.INDETERMINATE:
                 self.decisions[mac] = current
+                self.signals.pop(mac, None)
                 self.owner_instances.pop(mac, None)
                 expired.add(mac)
         if expired:
@@ -342,6 +352,7 @@ class Containment:
         self.main_mac = (updater.data or {}).get(ATTR_DEVICE_MAC_ADDRESS) or self.main_mac
         relation = Relation(self.principal, self.aliases, True)
         now = monotonic()
+        missing = {mac for mac in self.signals if self.last.get(mac, 0) <= ticket[0]}
         for row in response.get('list', []):
             if not isinstance(row, dict) or str(row.get('isap') or '0') != '0':
                 continue
@@ -369,10 +380,40 @@ class Containment:
             else:
                 self.owner_instances.pop(mac, None)
             self.decisions[mac] = decision
+            # A measurement belongs to one accepted census, with its existing
+            # monotonic deadline. A new decision cannot renew an old sample.
+            if (decision is not previous and decision.status is OwnershipStatus.CONFIRMED
+                    and decision.connection not in (None, str(Connection.LAN))
+                    and str(row.get('online', 1)) == '1'):
+                missing.discard(mac)
+                self.signals[mac] = _NO_SIGNAL
             if previous and previous.status is OwnershipStatus.CONFIRMED and decision.status is OwnershipStatus.INDETERMINATE:
                 _mark_unconfirmed(updater.hass, {self.principal, *self.aliases.values()}, {mac})
             self.last[mac] = ticket[0]
+        if missing:
+            for mac in missing:
+                self.signals.pop(mac, None)
+            _mark_unconfirmed(updater.hass, {self.principal, *self.aliases.values()},
+                              missing, signal_only=True)
         self.schedule_expiry(updater.hass)
+
+    def record_signal(self, updater, ticket, mac, rssi, quality):
+        """Only live reads can supply metrics, never restored or replayed rows."""
+        decision = self.decisions.get(mac)
+        if (mac not in self.signals or ticket[1] is not updater or ticket[2] != self.purge_generation
+                or ticket[0] < self.last[mac] or decision.status is not OwnershipStatus.CONFIRMED):
+            return
+        principal = updater is self.source_instance and ticket[0] == self.last[mac]
+        owner = updater is self.owner_instances.get(mac, self.source_instance)
+        if rssi is not None and (principal or owner):
+            self.signals[mac] = (rssi, 'dBm', 'misystem/device_list')
+        elif owner and self.signals[mac][1] != 'dBm':
+            try:
+                value = int(str(quality))
+            except ValueError:
+                return
+            if 0 <= value <= 100:
+                self.signals[mac] = (value, '%', 'wifi_connect_devices')
 
     def overlay(self, hass, source, row):
         current = hass.data.get(DOMAIN, {}).get(self.principal, {}).get('updater')
@@ -427,5 +468,9 @@ class Containment:
             row['observed_router_mac'] = existing.get('observed_router_mac') if isinstance(existing, dict) and existing.get('_independent_containment') else None
             row['observed_entry_id'] = existing.get('observed_entry_id') if isinstance(existing, dict) and existing.get('_independent_containment') else None
             row['association_confirmed'] = False
+        if not row['association_confirmed']:
+            self.signals.pop(mac, None)
+        row['signal'], row['signal_unit'], row['signal_source'] = self.signals.get(mac, _NO_SIGNAL)
+
         row['_independent_containment'] = True
         return row

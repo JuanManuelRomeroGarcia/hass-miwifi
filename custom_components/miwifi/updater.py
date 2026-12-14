@@ -282,6 +282,15 @@ def _channel_of(adapter: dict) -> str | None:
     return str(channel)
 
 
+def _detail_rssi(detail):
+    """Parse only the negative dBm field of a matched extended client row."""
+    try:
+        value = int(detail.get("signal"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if -127 <= value < 0 else None
+
+
 def _local_now() -> datetime:
     """Home Assistant's local time to the second, without the offset.
 
@@ -557,6 +566,7 @@ class LuciUpdater(DataUpdateCoordinator):
 
             self._unsupported = await get_combined_unsupported(self.hass)
 
+            self._fresh_radio = {}
             for method in PREPARE_METHODS:
                 if not self._is_only_login or method == "init":
                     # Routers with dedicated IoT WiFi (e.g. RC01 / RC06):
@@ -1926,6 +1936,7 @@ class LuciUpdater(DataUpdateCoordinator):
             if isinstance(mac, str) and mac.strip() and mac.strip().upper() not in nodes:
                 signals[mac.strip().upper()] = device.get("signal")
         self._signals = signals
+        self._fresh_radio = signals if response.get("code", 0) == 0 else {}
 
         now = dt_util.utcnow()
         macfilter_info: Optional[dict] = None
@@ -2117,6 +2128,7 @@ class LuciUpdater(DataUpdateCoordinator):
 
         containment = manager_for(self.hass, self._entry_id)
         ticket = containment.begin(self) if containment else None
+        radio, self._fresh_radio = getattr(self, "_fresh_radio", {}), {}
         try:
             response: dict = await self.luci.device_list()
         except LuciError as _e:
@@ -2245,6 +2257,8 @@ class LuciUpdater(DataUpdateCoordinator):
             ):
                 detail = {}
             device["_miwifi_details"] = detail
+            if ticket and containment and _confirmed_online(device):
+                containment.record_signal(self, ticket, mac_u, _detail_rssi(detail), radio.get(mac_u))
 
             # Keep only the active IP entry
             device["ip"] = [active_ip]
@@ -2883,11 +2897,8 @@ class LuciUpdater(DataUpdateCoordinator):
                    "signal_source": "wifi_connect_devices" if signal is not None else None}
         detail = device.get("_miwifi_details")
         if isinstance(detail, dict) and is_online:
-            try:
-                rssi = int(detail.get("signal"))
-            except (TypeError, ValueError, OverflowError):
-                rssi = None
-            if rssi is not None and -127 <= rssi < 0:
+            rssi = _detail_rssi(detail)
+            if rssi is not None:
                 signal = rssi
                 metrics["signal_unit"] = "dBm"
                 metrics["signal_source"] = "misystem/device_list"

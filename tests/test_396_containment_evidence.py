@@ -233,7 +233,10 @@ def test_expiry_clears_published_confirmation_without_another_census(monkeypatch
     now = [10.0]
     monkeypatch.setattr(containment, 'monotonic', lambda: now[0])
     hass, manager, updater, row = confirmed_context()
+    manager.record_signal(updater, (manager.last[CLIENT], updater, manager.purge_generation),
+                          CLIENT, -43, None)
     cached = manager.overlay(hass, 'main', row.copy())
+    assert cached['signal'] == -43
     hass.data[DOMAIN]['devices_cache'] = {CLIENT: cached}
     tracker = SimpleNamespace(_device=dict(cached), async_write_ha_state=Mock())
     hass.data[DOMAIN]['device_tracker_entities'] = {f'{DOMAIN}-{CLIENT.lower()}': tracker}
@@ -241,10 +244,51 @@ def test_expiry_clears_published_confirmation_without_another_census(monkeypatch
     hass.loop = SimpleNamespace(call_later=lambda delay, cb, *args: callbacks.append(lambda: cb(*args)) or Mock())
     manager.schedule_expiry(hass)
     assert callbacks
+    now[0] = 109.0
+    for source in ('ap', 'main'):
+        assert manager.overlay(hass, source, cached.copy())['signal'] == -43
     now[0] = 111.0
     callbacks[-1]()
     assert not cached['association_confirmed']
     assert not tracker._device['association_confirmed']
+    for data in (cached, tracker._device):
+        assert data['signal'] is data['signal_unit'] is data['signal_source'] is None
+
+
+def test_signal_requires_current_wireless_owner_and_live_read():
+    hass, manager, main, row = confirmed_context()
+    ap = SimpleNamespace(_entry_id='ap')
+    hass.data[DOMAIN]['ap'] = {'updater': ap}
+    client = {'mac': CLIENT, 'parent': '', 'ip': [{'active': 1}]}
+
+    def observe(**changes):
+        ticket = manager.begin(main)
+        manager.observe(main, ticket, {'code': 0, 'list': [dict(client, **changes)]})
+        return ticket
+
+    def signal():
+        replay = dict(row, signal=-43, signal_unit='dBm', signal_source='misystem/device_list')
+        data = manager.overlay(hass, 'ap', replay)
+        return data['signal'], data['signal_unit'], data['signal_source']
+
+    absent = (None, None, None)
+    ticket = observe()
+    manager.record_signal(main, ticket, CLIENT, -43, 80)
+    manager.record_signal(ap, manager.begin(ap), CLIENT, -65, 50)
+    assert signal() == (-43, 'dBm', 'misystem/device_list')
+    moved = observe(parent=AP)
+    manager.record_signal(main, ticket, CLIENT, -43, None)
+    manager.record_signal(main, moved, CLIENT, None, 80)
+    assert signal() == absent
+    for quality in (-55, 101, 0, 100):
+        manager.record_signal(ap, manager.begin(ap), CLIENT, None, quality)
+        assert signal() == (absent if quality not in (0, 100) else
+                            (quality, '%', 'wifi_connect_devices'))
+    observe(parent=AP, online=0)
+    assert signal() == absent
+    main._resolve_connection = lambda _: Connection.LAN
+    manager.record_signal(main, observe(), CLIENT, -43, 70)
+    assert signal() == absent
 
 
 def test_external_router_cannot_overwrite_managed_copy():

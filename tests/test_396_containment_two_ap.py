@@ -73,7 +73,16 @@ async def test_two_independent_aps_from_normal_setup(hass, local_row):
     main_api.topo_graph = AsyncMock(return_value={'code': 0, 'show': 0, 'graph': {}})
     ap_api.topo_graph = AsyncMock(return_value={'code': 0, 'show': 0, 'graph': {}})
     ap2_api.topo_graph = AsyncMock(return_value={'code': 0, 'show': 0, 'graph': {}})
-    main_api.client_details = AsyncMock(return_value={'code': 0, 'devices': []})
+    main_api.client_details = AsyncMock(side_effect=lambda: {
+        'code': 0,
+        'devices': [{
+            'mac': CLIENT,
+            'online': 1,
+            'parent': row['parent'],
+            'ip': '192.0.2.30',
+            'signal': '-43',
+        }],
+    })
     ap_api.client_details = AsyncMock(return_value={'code': 0, 'devices': []})
     ap2_api.client_details = AsyncMock(return_value={'code': 0, 'devices': []})
     def factory(client, ip, *args, **kwargs):
@@ -122,6 +131,55 @@ async def test_two_independent_aps_from_normal_setup(hass, local_row):
         assert tracker.coordinator is tracker._updater is coordinator
         assert original.config_entry_id == host[0] == host[1] == host_entry.entry_id
         assert CLIENT in coordinator.devices
+        # Principal reports valid RSSI.
+        await main.async_refresh()
+        await hass.async_block_till_done()
+
+        cache = hass.data[DOMAIN]['devices_cache']
+
+        assert cache[CLIENT]['signal'] == -43, (
+            'RSSI missing immediately after principal refresh', cache[CLIENT]
+        )
+
+        # An independent AP reports the same client without RSSI.
+        await ap.async_refresh()
+        await hass.async_block_till_done()
+
+        assert cache[CLIENT]['signal'] == -43, (
+            'RSSI overwritten after independent AP refresh',
+            cache[CLIENT]
+        )
+
+        coordinator.async_update_listeners()
+
+        assert tracker.extra_state_attributes['signal'] == -43, (
+            'RSSI lost in tracker attributes',
+            tracker.extra_state_attributes
+        )
+        for data in (cache[CLIENT], tracker.extra_state_attributes):
+            assert (data['signal_unit'], data['signal_source']) == ('dBm', 'misystem/device_list')
+
+        # Change the confirmed association without a new RSSI.
+        row['parent'] = AP
+        main_api.client_details.side_effect = lambda: {
+            'code': 0, 'devices': []
+        }
+
+        await main.async_refresh()
+        await hass.async_block_till_done()
+
+        assert cache[CLIENT]['association_confirmed']
+        assert cache[CLIENT]['observed_router_mac'] == AP
+        assert cache[CLIENT]['signal'] is None, (
+            'Stale RSSI survived a confirmed roaming transition'
+        )
+        assert cache[CLIENT]['signal_unit'] is cache[CLIENT]['signal_source'] is None
+
+        # Restore the original association for the existing test.
+        row['parent'] = ''
+        await main.async_refresh()
+        await hass.async_block_till_done()
+
         now = updater_module._local_now()
         for parent, updater in [('', ap), (AP, main), (AP, ap2), (AP2, main),
                                 (AP2, ap), ('', main)]:
