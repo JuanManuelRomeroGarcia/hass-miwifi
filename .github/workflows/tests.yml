@@ -16,15 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: "2026.10.0"
-            harness: "pytest-homeassistant-custom-component==0.13.371"
-            suite: maintained
           - version: "2026.11.0"
             harness: "pytest-homeassistant==2026.11.0"
             suite: maintained
-          - version: "2026.10.0"
-            harness: "pytest-homeassistant-custom-component==0.13.371"
-            suite: legacy
           - version: "2026.11.0"
             harness: "pytest-homeassistant==2026.11.0"
             suite: legacy
