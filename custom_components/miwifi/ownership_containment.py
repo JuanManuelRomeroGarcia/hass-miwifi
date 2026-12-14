@@ -442,9 +442,9 @@ class Containment:
             host = registered or {key: base.get(key) for key in ('entry_id', 'updater_entry_id', 'router_mac')}
             self.hosts[mac] = host
         row.update(host)
-        # A first live report on a different node replaces the restored copy.
-        # Carry its history across that handoff before the old row is removed.
-        if (existing and existing.get('_independent_containment') and existing.get('is_restored')
+        # A second node can first see the client after the host has already
+        # cleared is_restored. Its new local row still belongs to the same tracker.
+        if (existing and existing.get('_independent_containment')
                 and existing.get('entry_id') == host['entry_id'] and existing.get('first_seen')):
             row['first_seen'] = existing['first_seen']
         if decision:

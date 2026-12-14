@@ -372,6 +372,8 @@ async def test_ap_observations_survive_shutdown_and_restart(hass_storage, ap_fir
         saved = hass_storage["miwifi/192.0.2.1.json"]["data"]
         assert set(saved) == set(clients)
         assert saved[CLIENT]["first_seen"] == first_seen.isoformat()
+        history = {mac: saved[mac]["first_seen"] for mac in clients}
+        assert history[other] == last_seen.isoformat()
         assert all(saved[mac]["last_activity"] == last_seen.isoformat() for mac in clients)
         assert not any(saved[mac].get("association_confirmed") for mac in clients)
 
@@ -386,6 +388,7 @@ async def test_ap_observations_survive_shutdown_and_restart(hass_storage, ap_fir
                     assert t.coordinator is t._updater is domain[expected]["updater"]
                     assert t.available and t._device["is_restored"]
                     assert t._device["last_activity"] == last_seen.isoformat()
+                    assert t.extra_state_attributes["first_seen"] == history[clients[i]]
                     assert not t.extra_state_attributes["association_confirmed"]
                     assert third.states.get(ids[i]).state == "not_home"
                 changes = []
@@ -396,12 +399,26 @@ async def test_ap_observations_survive_shutdown_and_restart(hass_storage, ap_fir
 
                 third.bus.async_listen("entity_registry_updated", record)
                 third.bus.async_listen("device_registry_updated", record)
-                main_api.device_list.side_effect = lambda: {"code": 0, "list": copy.deepcopy([row, ap_only])}
-                await domain[main.entry_id]["updater"].async_refresh()
-                domain[ap.entry_id]["updater"].async_update_listeners()
+                # A roams to the AP, B to the principal. Only A also appears
+                # in the AP's own census after the principal sees both live.
+                principal = domain[main.entry_id]["updater"]
+                host = domain[ap.entry_id]["updater"]
+                main_api.device_list.side_effect = lambda: {
+                    "code": 0, "list": copy.deepcopy([dict(row, parent=AP), ap_only])}
+                await principal.async_refresh()
+                host.async_update_listeners()
                 await third.async_block_till_done()
+                assert {m: principal.devices[m]["first_seen"] for m in clients} == history
+                assert CLIENT not in host.devices
+                ap_api.device_list.side_effect = lambda: {"code": 0, "list": [copy.deepcopy(row)]}
+                await host.async_refresh()
+                await third.async_block_till_done()
+                assert {m: domain["devices_cache"][m]["first_seen"] for m in clients} == history
+                assert host.devices[CLIENT]["first_seen"] == history[CLIENT]
+                assert {m: principal.devices[m]["first_seen"] for m in clients} == history
                 notify.assert_not_called()
                 for i, t in enumerate(restored):
+                    assert t.extra_state_attributes["first_seen"] == history[clients[i]]
                     assert t is domain["device_tracker_entities"][uids[i]]
                     assert t.entity_id == ids[i]
                     assert third.states.get(t.entity_id).state == "home"
