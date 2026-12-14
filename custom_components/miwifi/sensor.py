@@ -810,7 +810,11 @@ class MiWifiTopologyGraphSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         """Return the topology graph as attributes."""
-        return self._updater.data.get("topo_graph", {})
+        from .router_capabilities import panel_attributes
+
+        attributes = dict(self._updater.data.get("topo_graph") or {})
+        attributes.update(panel_attributes(self._updater.data))
+        return attributes
 
     async def async_update(self) -> None:
         """No polling, data is pushed from coordinator."""

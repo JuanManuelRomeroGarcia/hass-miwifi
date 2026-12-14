@@ -1,21 +1,38 @@
 import { html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
 import { localize } from "../translations/localize.js?v=__MIWIFI_VERSION__";
 
-export function renderToggle(hass, entity) {
+export function renderToggle(hass, entity, label) {
+  const available = ["on", "off"].includes(entity.state);
   return html`
     <div class="setting-row">
-      <span>${entity.attributes.friendly_name}</span>
+      <span>${label || entity.attributes.friendly_name}</span>
       <label class="switch">
         <input type="checkbox"
           .checked=${entity.state === "on"}
+          ?disabled=${!available}
           @change=${(e) =>
-            hass.callService(entity.entity_id.split(".")[0],
+            available && hass.callService(entity.entity_id.split(".")[0],
               e.target.checked ? "turn_on" : "turn_off",
               { entity_id: entity.entity_id })} />
         <span class="slider"></span>
       </label>
     </div>
   `;
+}
+
+// Translate known Wi-Fi select suffixes; retain other/custom labels.
+export function wifiSelectLabel(entity) {
+  const match = /_wifi_(2_4g?|2g|5g|5_0|5g_game|5_0_game)_(channel|signal_strength)(?:_\d+)?$/.exec(entity.entity_id || "");
+  if (!match) return entity.attributes.friendly_name;
+  const band = match[1].includes("game") ? "game" : match[1].startsWith("2") ? "24g" : "5g";
+  return `${localize(`wifi_title_${band}`)} · ${localize(match[2] === "channel" ? "wifi_channel" : "wifi_signal_strength")}`;
+}
+
+export function formatWifiEncryption(value) {
+  // CCMP is a cipher, not evidence of a particular WPA authentication mode.
+  if (value === "psk2") return "WPA2-PSK (psk2)";
+  if (value === "ccmp") return "AES-CCMP (ccmp)";
+  return value || "-";
 }
 
 export function renderSelects(hass, selects) {
@@ -30,7 +47,7 @@ export function renderSelects(hass, selects) {
     <div class="select-grid">
       ${Object.values(unique).map(entity => html`
         <div class="select-block">
-          <label>${entity.attributes.friendly_name}</label>
+          <label>${wifiSelectLabel(entity)}</label>
           <select
             .value=${entity.state}
             @change=${(e) =>

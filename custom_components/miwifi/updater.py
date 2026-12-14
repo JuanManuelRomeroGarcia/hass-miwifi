@@ -136,6 +136,7 @@ from .redaction import (
 )
 from .purged_clients import _confirmed_online, get_purged_clients
 from .mac_replacement import get_mac_replacement, async_retire_macs
+from .router_capabilities import panel_attributes
 
 PREPARE_METHODS: Final = (
     "init",
@@ -3588,6 +3589,7 @@ class LuciUpdater(DataUpdateCoordinator):
                     if mac_entity and mac_entity == mac_graph:
                         clean_attributes = {
                             "graph": dict(graph),
+                            **panel_attributes(self.data),
                             "code": entity.attributes.get("code", 0),
                             "icon": entity.attributes.get("icon", "mdi:network"),
                             "friendly_name": entity.attributes.get("friendly_name", "Topología MiWiFi"),
