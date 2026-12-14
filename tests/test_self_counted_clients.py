@@ -103,6 +103,13 @@ def load_updater(integrations):
         "async_retire_macs": AsyncMock(),
     }
 
+    # Load the real predicate without importing Home Assistant's storage layer.
+    confirmed_online = next(
+        item for item in _parse("purged_clients.py").body
+        if isinstance(item, ast.FunctionDef) and item.name == "_confirmed_online"
+    )
+    _exec(confirmed_online, "purged_clients.py", namespace)
+
     # Module-level helpers and constants the counter paths may call. Taken by
     # kind rather than by name, so a helper added to device_list is picked up.
     tree = _parse("updater.py")
@@ -238,6 +245,8 @@ class SelfCountedClientTests(unittest.IsolatedAsyncioTestCase):
         native = mesh.add(LEAF_IP, LEAF_MAC, Mode.MESH_NODE)
         row = client(42, Connection.WIFI_2_4, parent=LEAF_MAC)
         manager = SimpleNamespace(
+            principal=main._entry_id,
+            record_signal=Mock(),
             decisions={row['mac']: object()},
             begin=lambda updater: object(), observe=lambda *args: None,
             should_intercept=lambda *args: False,
@@ -248,6 +257,7 @@ class SelfCountedClientTests(unittest.IsolatedAsyncioTestCase):
         )
         await cycle(main, [node(LEAF_MAC, LEAF_IP), row])
         self.assertIn(row['mac'], native.devices)
+        manager.record_signal.assert_called_once()
 
     async def test_parent_census_reclaims_restored_moved_client(self):
         mesh = Mesh()
