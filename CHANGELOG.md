@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.13.9 — 2026-12-12 (pilot candidate)
+
+- Add opt-in client tracking for explicitly configured independent access points (#406). Keep the Home Assistant tracker and its device link stable while reporting the observed serving router separately.
+- Use the principal router's client list and each AP's configured parent alias. Report unconfirmed associations when evidence expires or a participating entry reloads.
+- Accept a narrowly defined wired topology for declared independent APs. Keep containment disabled by default and retain safeguards for native Mesh, mixed groups and conflicting configuration.
+- Retain the credential and diagnostic protections introduced in 3.13.8. Back up Home Assistant before testing and restart after replacing the integration. Physical validation with independent APs is pending.
+
 ## 3.13.8 — 2026-12-11
 
 - Security: extend credential redaction across Home Assistant diagnostics, router dumps and WAN debug logs, including additional vendor-specific password fields.

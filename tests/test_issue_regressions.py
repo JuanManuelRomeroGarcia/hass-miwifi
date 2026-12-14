@@ -490,6 +490,7 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
 
     def listener(self, entries, sensors_before, sensors_now):
         reload = AsyncMock()
+        self.invalidate_entry = Mock()
         domain = {e.entry_id: {} for e in entries}
         if sensors_before is not None:
             domain['device_sensors_mesh'] = sensors_before
@@ -500,6 +501,7 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
         )
         env = {
             'asyncio': asyncio, 'DOMAIN': 'miwifi', 'DEVICE_SENSORS_MESH': 'device_sensors_mesh',
+            'invalidate_entry': self.invalidate_entry,
             '_LOGGER': Mock(), '_device_sensors_enabled': lambda hass: sensors_now,
             'get_global_panel_state': AsyncMock(return_value=False), 'async_remove_miwifi_panel': AsyncMock(),
             'read_local_version': AsyncMock(), 'async_register_panel': AsyncMock(),
@@ -511,6 +513,7 @@ class OptionsReloadTests(unittest.IsolatedAsyncioTestCase):
         listener, hass, reload = self.listener(entries, sensors_before=True, sensors_now=True)
         await listener(hass, entries[2])
         self.assertEqual([c.args[0] for c in reload.await_args_list], ['e2'])
+        self.invalidate_entry.assert_called_once_with(hass, entries[2].entry_id)
 
     async def test_mesh_wide_client_sensor_change_reloads_every_entry(self):
         entries = [SimpleNamespace(entry_id=f'e{i}') for i in range(4)]
@@ -659,6 +662,7 @@ class ClientValuesWithoutDataTests(unittest.TestCase):
     def setUp(self):
         from datetime import datetime, timedelta
         env = {**load_constants(), 'DataUpdateCoordinator': object, 'datetime': datetime, 'timedelta': timedelta}
+        env['manager_for'] = lambda hass, entry_id: None
         env['_local_now'] = load_function('updater.py', '_local_now', {'dt_util': SimpleNamespace(now=datetime.now)})
         tree = ast.parse((COMPONENT/'updater.py').read_text(encoding='utf-8'))
         skip_attrs = next(item for item in tree.body if isinstance(item, ast.AnnAssign)
@@ -666,6 +670,8 @@ class ClientValuesWithoutDataTests(unittest.TestCase):
         env['REPEATER_SKIP_ATTRS'] = eval(compile(ast.Expression(skip_attrs.value), 'updater.py', 'eval'), env)
         cls = load_class('updater.py', 'LuciUpdater', env, {'_build_device', '_mass_update_device'})
         self.updater = cls.__new__(cls)
+        self.updater.hass = SimpleNamespace()
+        self.updater._entry_id = 'leaf'
         self.updater._resolve_connection = lambda device: None
         self.updater.data = {'mac': '00:00:00:00:00:01'}
         self.updater.devices = {}
@@ -705,7 +711,7 @@ class ClientValuesWithoutDataTests(unittest.TestCase):
 
     def test_force_load_leaf_does_not_replace_main_router_values(self):
         main_device = self.build(online=1, ip=[{'ip': '192.0.2.5', 'online': 60, 'downspeed': 20, 'upspeed': 10}])
-        main = SimpleNamespace(data={}, devices={self.MAC: dict(main_device)})
+        main = SimpleNamespace(data={}, devices={self.MAC: dict(main_device)}, _entry_id='main')
         self.updater.ip = '192.0.2.2'
         self.updater.is_repeater = True
         self.updater.is_force_load = True
