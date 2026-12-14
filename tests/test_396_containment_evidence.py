@@ -291,6 +291,56 @@ def test_signal_requires_current_wireless_owner_and_live_read():
     assert signal() == absent
 
 
+def test_ap_radio_respects_owner_expiry_reload_and_dbm(monkeypatch):
+    import custom_components.miwifi.ownership_containment as containment
+
+    now = [10.0]
+    monkeypatch.setattr(containment, 'monotonic', lambda: now[0])
+    hass, manager, main, row = confirmed_context()
+    ap = SimpleNamespace(hass=hass, _entry_id='ap')
+    hass.data[DOMAIN]['ap'] = {'updater': ap}
+    payload = {'code': 0, 'list': [{'mac': CLIENT, 'parent': AP, 'ip': [{'active': 1}]}]}
+    earlier = manager.begin(ap)
+    ticket = manager.begin(main)
+    manager.observe(main, ticket, payload)
+    cached = manager.overlay(hass, 'main', dict(row, first_seen='first', last_activity='last'))
+    hass.data[DOMAIN]['devices_cache'] = {CLIENT: cached}
+    before = cached.copy()
+    manager.publish_ap_radio(ap, earlier, {CLIENT: 70})
+    assert cached == before
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 0})
+    assert cached == dict(before, signal=0, signal_unit='%', signal_source='wifi_connect_devices')
+    now[0] = 111.0
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 87})
+    assert cached['signal'] == 0
+    manager._expire(hass)
+    assert cached['signal'] is None and not cached['association_confirmed']
+    ticket = manager.begin(main)
+    manager.observe(main, ticket, payload)
+    manager.record_signal(main, ticket, CLIENT, -43, None)
+    manager.overlay(hass, 'main', cached)
+    manager.publish_ap_radio(ap, manager.begin(ap), {CLIENT: 75})
+    assert cached['signal'] == -43 and cached['signal_unit'] == 'dBm'
+    manager.observe(main, manager.begin(main), payload)
+    manager.overlay(hass, 'main', cached)
+    pending = manager.begin(ap)
+    hass.data[DOMAIN]['ap']['updater'] = SimpleNamespace(hass=hass, _entry_id='ap')
+    manager.publish_ap_radio(ap, pending, {CLIENT: 75})
+    assert cached['signal'] is None
+
+
+def test_ap_radio_does_not_replace_a_newer_sample_with_a_delayed_response():
+    hass, manager, main, row = confirmed_context()
+    ap = SimpleNamespace(hass=hass, _entry_id='ap')
+    hass.data[DOMAIN]['ap'] = {'updater': ap}
+    manager.observe(main, manager.begin(main), {'code': 0, 'list': [
+        {'mac': CLIENT, 'parent': AP, 'ip': [{'active': 1}]}]})
+    older, newer = manager.begin(ap), manager.begin(ap)
+    manager.publish_ap_radio(ap, newer, {CLIENT: 71})
+    manager.publish_ap_radio(ap, older, {CLIENT: 22})
+    assert manager.overlay(hass, 'main', row)['signal'] == 71
+
+
 def test_external_router_cannot_overwrite_managed_copy():
     from custom_components.miwifi.updater import LuciUpdater
     hass, manager, principal, row = confirmed_context()

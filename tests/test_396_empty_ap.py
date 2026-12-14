@@ -11,7 +11,7 @@ from custom_components.miwifi import updater
 from custom_components.miwifi.const import CONF_IS_AP_MODE, DOMAIN, SIGNAL_NEW_DEVICE
 from custom_components.miwifi.enum import Mode
 from custom_components.miwifi.exceptions import LuciConnectionError
-from custom_components.miwifi.ownership_containment import invalidate_entry
+from custom_components.miwifi.ownership_containment import invalidate_entry, manager_for
 from custom_components.miwifi.purged_clients import get_purged_clients
 from tests.setup import async_mock_luci_client
 from tests.test_force_load_client_refresh import _census, nodes
@@ -111,7 +111,60 @@ async def test_registered_tracker_empty_ap(hass_storage, ap_first, overlap):
                 assert live is not None, (state.state if state else None, events.count(CLIENT))
                 assert live.coordinator is host
                 assert state.state == "home"
+                assert live._device.get("signal") == 75
+                assert live._device.get("signal_unit") == "%"
+                assert live._device.get("signal_source") == "wifi_connect_devices"
+                # The radio read succeeds before the legacy census times out.
+                before = dict(live._device)
+                ap_api.wifi_connect_devices.side_effect = lambda: {
+                    "code": 0, "list": [{"mac": CLIENT, "wifiIndex": 1, "signal": 64}]}
+                ap_api.device_list.side_effect = LuciConnectionError("read timeout")
+                ap_api.device_list.reset_mock()
+                await host.async_refresh()
+                await hass.async_block_till_done()
+                ap_api.device_list.assert_awaited_once()
+                assert host.last_update_success and not host.devices
+                assert live._device == {**before, "signal": 64}
+                assert domain["devices_cache"][CLIENT]["signal"] == principal.devices[CLIENT]["signal"] == 64
+                assert hass.states.get(eid).state == "home"
+                assert hass.states.get(eid).attributes["signal"] == 64
+                assert domain["device_tracker_entities"][uid] is live and live.coordinator is host
+                assert er.async_get(hass).async_get(eid).device_id == device_id
+                assert dr.async_get(hass).async_get(device_id).via_device_id == via
                 assert events.count(CLIENT) == 1
+
+
+async def test_ap_radio_cannot_reuse_a_ticket_after_roaming(hass, nodes):
+    main = nodes("192.0.2.1", MAIN, Mode.DEFAULT)
+    ap = nodes("192.0.2.2", AP, Mode.ACCESS_POINT, ap_mode=True, force_load=False)
+    entries = hass.config_entries
+    entries.async_update_entry(entries.async_get_entry(main.entry_id), options={
+        "independent_parent_empty_direct": True, "independent_no_native_mesh_confirmed": True,
+    })
+    entries.async_update_entry(entries.async_get_entry(ap.entry_id), options={
+        CONF_IS_AP_MODE: True, "independent_ap_primary": main.entry_id,
+        "independent_ap_confirmed": True, "independent_ap_parent_alias": AP,
+    })
+    group = manager_for(hass, main.entry_id)
+    row = {"mac": CLIENT, "type": 1, "online": 1, "ip": [{"active": 1, "ip": "192.0.2.30"}]}
+
+    def confirm(parent):
+        group.observe(main, group.begin(main), {"code": 0, "list": [dict(row, parent=parent)]})
+
+    async def delayed_read():
+        confirm(AP)
+        return {"code": 0, "list": [{"mac": CLIENT, "signal": 82}]}
+
+    try:
+        confirm("")
+        ap.luci.wifi_connect_devices = AsyncMock(side_effect=delayed_read)
+        await ap._async_prepare_devices(ap.data)
+        assert group.signals[CLIENT] == (None, None, None)
+        _census(ap, [deepcopy(row)])
+        await ap._async_prepare_device_list(ap.data)
+        assert group.signals[CLIENT] == (None, None, None)
+    finally:
+        invalidate_entry(hass, main.entry_id)
 
 
 async def test_empty_ap_recovery_requires_live_evidence_and_enabled_registration(hass, nodes):

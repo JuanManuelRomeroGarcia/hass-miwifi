@@ -257,6 +257,7 @@ class Containment:
         self.fingerprint = fingerprint
         self.decisions = {}
         self.signals = {}
+        self.last_ap_radio = {}
         self.hosts = {}
         self.sequence = 0
         self.purge_generation = 0
@@ -303,6 +304,7 @@ class Containment:
         self.purge_generation += 1
         self.decisions.clear()
         self.signals.clear()
+        self.last_ap_radio.clear()
         self.last.clear()
         self.source_instance = None
         self.owner_instances.clear()
@@ -414,6 +416,71 @@ class Containment:
                 return
             if 0 <= value <= 100:
                 self.signals[mac] = (value, '%', 'wifi_connect_devices')
+
+    def publish_ap_radio(self, updater, ticket, radio):
+        """Publish live radio metrics without changing client ownership."""
+        hass = updater.hass
+        domain = hass.data.get(DOMAIN, {})
+        source = updater._entry_id
+        if (source == self.principal
+                or source not in self.aliases.values()
+                or ticket[1] is not updater or ticket[2] != self.purge_generation
+                or ticket[0] <= self.last_ap_radio.get(source, 0)
+                or manager_for(hass, source) is not self
+                or domain.get(source, {}).get('updater') is not updater
+                or domain.get(self.principal, {}).get('updater') is not self.source_instance):
+            return
+
+        self.last_ap_radio[source] = ticket[0]
+        members = {self.principal, *self.aliases.values()}
+        relation = Relation(self.principal, self.aliases, True)
+        updates = {}
+
+        for mac, quality in radio.items():
+            decision = self.decisions.get(mac)
+            if (not decision or decision.owner != source
+                    or self.owner_instances.get(mac) is not updater
+                    or arbitrate(decision, None, relation, now=monotonic()).status
+                    is not OwnershipStatus.CONFIRMED):
+                continue
+
+            previous = self.signals.get(mac)
+            self.record_signal(updater, ticket, mac, None, quality)
+            current = self.signals.get(mac)
+            if current is not None and current != previous:
+                updates[mac] = dict(zip(
+                    ('signal', 'signal_unit', 'signal_source'), current))
+
+        if not updates:
+            return
+
+        def update_row(row):
+            if (not isinstance(row, dict)
+                    or not row.get('_independent_containment')
+                    or not row.get('association_confirmed')
+                    or row.get('entry_id') not in members
+                    or row.get('observed_entry_id') != source):
+                return False
+            changes = updates.get(str(row.get('mac', '')).upper())
+            if not changes:
+                return False
+            row.update(changes)
+            return True
+
+        for value in domain.values():
+            target = value.get('updater') if isinstance(value, dict) else None
+            if getattr(target, '_entry_id', None) in members:
+                for row in (getattr(target, 'devices', {}) or {}).values():
+                    update_row(row)
+
+        for row in domain.get('devices_cache', {}).values():
+            update_row(row)
+
+        for tracker in domain.get('device_tracker_entities', {}).values():
+            row = dict(getattr(tracker, '_device', {}) or {})
+            if update_row(row):
+                tracker._device = row
+                tracker.async_write_ha_state()
 
     def overlay(self, hass, source, row):
         current = hass.data.get(DOMAIN, {}).get(self.principal, {}).get('updater')

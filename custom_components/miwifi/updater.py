@@ -1918,6 +1918,8 @@ class LuciUpdater(DataUpdateCoordinator):
         if not (self.is_repeater and self.is_force_load):
             self.reset_counter()
 
+        radio_manager = manager_for(self.hass, self._entry_id)
+        radio_ticket = radio_manager.begin(self) if radio_manager else None
         response: dict = await self.luci.wifi_connect_devices()
         trace = getattr(self, "_mesh_trace", None)
         if trace is not None:
@@ -1938,6 +1940,8 @@ class LuciUpdater(DataUpdateCoordinator):
                 signals[mac.strip().upper()] = device.get("signal")
         self._signals = signals
         self._fresh_radio = signals if response.get("code", 0) == 0 else {}
+        if radio_manager and radio_ticket:
+            radio_manager.publish_ap_radio(self, radio_ticket, self._fresh_radio)
 
         now = dt_util.utcnow()
         macfilter_info: Optional[dict] = None
@@ -2259,7 +2263,10 @@ class LuciUpdater(DataUpdateCoordinator):
                 detail = {}
             device["_miwifi_details"] = detail
             if ticket and containment and _confirmed_online(device):
-                containment.record_signal(self, ticket, mac_u, _detail_rssi(detail), radio.get(mac_u))
+                # AP quality was already evaluated with its original radio ticket.
+                # A later census must not make a rejected sample fresh again.
+                quality = radio.get(mac_u) if self._entry_id == containment.principal else None
+                containment.record_signal(self, ticket, mac_u, _detail_rssi(detail), quality)
 
             # Keep only the active IP entry
             device["ip"] = [active_ip]
