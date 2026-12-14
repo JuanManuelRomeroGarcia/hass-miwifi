@@ -1,11 +1,32 @@
 # Changelog
 
-## 3.13.9 — 2026-12-12 (pilot candidate)
+## 3.13.9 — 2026-12-14
 
-- Add opt-in client tracking for explicitly configured independent access points (#406). Keep the Home Assistant tracker and its device link stable while reporting the observed serving router separately.
-- Use the principal router's client list and each AP's configured parent alias. Report unconfirmed associations when evidence expires or a participating entry reloads.
-- Accept a narrowly defined wired topology for declared independent APs. Keep containment disabled by default and retain safeguards for native Mesh, mixed groups and conflicting configuration.
-- Retain the credential and diagnostic protections introduced in 3.13.8. Back up Home Assistant before testing and restart after replacing the integration. Physical validation with independent APs is pending.
+### Fixes
+
+- Correct the guest Wi-Fi state shown in Settings: prefer the router's operational status over its configured enabled flag, including string and numeric boolean values (#397, #411).
+- Ignore malformed Home Assistant device registry identifiers when configuring MAC replacement rules (#409, #412). Separate client-name discovery and notification filtering requests are not included.
+
+### Router capabilities and panel
+
+- Add explicit model, firmware and role profiles for verified router capabilities, with normal fallback behaviour for unknown combinations (#413).
+- Add on-demand thermal/fan and MultiWAN information for verified RC01 gateway firmware, steering information for verified RC06 Mesh leaf firmware, and supported port, backhaul, WPS and NFC details. No extra periodic polling or new router setters.
+- Present unified Wi-Fi controls with separate read-only secondary radio details. Expose read-only IoT network state, SSID and encryption on verified RC01 firmware; no IoT configuration writes. Retain independent guest and IoT networks.
+
+### Experimental independent AP tracking (#396, #406)
+
+- Add explicitly configured independent AP containment, disabled by default. Keep tracker identity, coordinator and device link stable while reporting the observed serving router separately.
+- Use fresh principal census evidence and configured parent aliases; reject contradictory native Mesh topology and conflicting groups. Clear unconfirmed associations when evidence expires or a participating entry reloads.
+- Recover existing trackers when independent AP client lists are empty or unavailable. Persist eligible observations and preserve already restored timestamps across subsequent copies.
+- Publish fresh AP radio quality without additional API requests, rejecting stale observations and values outside the supported range. Native Mesh routing remains on its existing path.
+- Physical pilot with a BE7000 principal and independent Mi Router 3/4 APs: unavailable trackers reduced from 15 to 0; entity IDs preserved across two restarts. Wired native Mesh roaming also validated on BE10000/BE7000. Thanks to @carpshark for extensive testing.
+
+### Validation and known limitations
+
+- The integrated functional candidate passed all 11 CI jobs before and after merge, including Home Assistant 2026.10–2026.12 maintained and legacy tests, HACS, hassfest, regression and CodeQL.
+- Independent AP containment remains experimental. Wireless native Mesh backhaul and physical rollback on this exact candidate have not been verified. Back up the full Home Assistant configuration and persistent storage before opting in; restart Home Assistant after updating.
+- Startup first_seen persistence, intermittent R4 radio quality, unverified signal values above 100 and legacy AP counters remain follow-up items. Further client-name provenance improvements (#399) and guest configuration write-path changes (#398) are not included. The historical combined beta (#400) was closed without merging.
+- Retain the credential and diagnostic protections introduced in 3.13.8.
 
 ## 3.13.8 — 2026-12-11
 
