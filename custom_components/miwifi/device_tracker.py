@@ -612,8 +612,8 @@ async def async_setup_entry(
         finally:
             creating.discard(unique_id)
 
-        # A client restored from a store is known: not a new device.
-        if new_device.get(ATTR_TRACKER_IS_RESTORED):
+        # Restored rows and reloaded independent trackers are already known.
+        if new_device.get(ATTR_TRACKER_IS_RESTORED) or (containment and existing_entity_id):
             return
 
         # New-device notifier (kept as you had it)

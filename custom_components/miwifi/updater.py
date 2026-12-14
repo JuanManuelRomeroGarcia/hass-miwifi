@@ -134,7 +134,7 @@ from .redaction import (
     redact_credentials,
     redact_echoes,
 )
-from .purged_clients import get_purged_clients
+from .purged_clients import _confirmed_online, get_purged_clients
 from .mac_replacement import get_mac_replacement, async_retire_macs
 
 PREPARE_METHODS: Final = (
@@ -2299,8 +2299,15 @@ class LuciUpdater(DataUpdateCoordinator):
                 action = DeviceAction.SKIP
 
             if ATTR_TRACKER_MAC in device:
-                listed.add(device[ATTR_TRACKER_MAC])
                 await self.add_device(device, action=action)
+                # Another AP's row is not a live tracker on the registered host.
+                if (action == DeviceAction.SKIP and containment and ticket and mac not in listed
+                        and self._entry_id == containment.principal
+                        and containment.last.get(mac) == ticket[0]
+                        and ticket[2] == containment.purge_generation
+                        and _confirmed_online(device)):
+                    self._recover_ap_tracker(mac, containment)
+                listed.add(mac)
 
         self._device_list_macs = frozenset(listed)
 
@@ -2931,6 +2938,33 @@ class LuciUpdater(DataUpdateCoordinator):
             ATTR_TRACKER_TOTAL_USAGE: total_usage,
         }
 
+
+    def _recover_ap_tracker(self, mac, group) -> None:
+        """Replay a live principal row only to an existing, enabled AP tracker."""
+        from homeassistant.helpers import entity_registry as er
+        from .const import CONF_IS_TRACK_DEVICES
+        from .helper import get_config_value
+
+        domain = self.hass.data[DOMAIN]
+        uid = f"{DOMAIN}-{mac.lower()}"
+        row = self.devices.get(mac)
+        if (uid in domain.get("device_tracker_entities", {})
+                or uid in domain.get("device_tracker_creating", ())
+                or not row or not row.get("association_confirmed")
+                or row.get(ATTR_TRACKER_IS_RESTORED)):
+            return
+        host = row.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
+        node = domain.get(host, {}).get(UPDATER)
+        if (host not in group.aliases.values() or not node or node.new_device_callback is None
+                or manager_for(self.hass, host) is not group):
+            return
+        registry = er.async_get(self.hass)
+        eid = registry.async_get_entity_id("device_tracker", DOMAIN, uid)
+        entity = registry.async_get(eid) if eid else None
+        entry = self.hass.config_entries.async_get_entry(host)
+        if (entity and not entity.disabled and entity.config_entry_id == host
+                and entry and get_config_value(entry, CONF_IS_TRACK_DEVICES, True)):
+            async_dispatcher_send(self.hass, SIGNAL_NEW_DEVICE, row)
 
     def _mass_update_device(self, device: dict, integrations: dict) -> bool:
         """Mass update devices
