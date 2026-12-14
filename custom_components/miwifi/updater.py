@@ -292,6 +292,18 @@ def _detail_rssi(detail):
     return value if -127 <= value < 0 else None
 
 
+def _client_name(mac: str, incoming: Any, previous: Any) -> str:
+    """Keep the last usable name when a census has no name for this client."""
+    mac_compact = mac.replace(":", "").replace("-", "").lower()
+    for value in (incoming, previous):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        compact = value.strip().replace(":", "").replace("-", "").lower()
+        if len(mac_compact) != 12 or compact != mac_compact:
+            return value
+    return mac
+
+
 def _local_now() -> datetime:
     """Home Assistant's local time to the second, without the offset.
 
@@ -2933,7 +2945,9 @@ class LuciUpdater(DataUpdateCoordinator):
             ATTR_TRACKER_MAC: device[ATTR_TRACKER_MAC],
             ATTR_TRACKER_ROUTER_MAC_ADDRESS: router_mac,
             ATTR_TRACKER_SIGNAL: signal,
-            ATTR_TRACKER_NAME: device.get("name", device[ATTR_TRACKER_MAC]),
+            ATTR_TRACKER_NAME: _client_name(
+                device[ATTR_TRACKER_MAC], device.get("name"), existing.get(ATTR_TRACKER_NAME)
+            ),
             ATTR_TRACKER_IP: ip_value,
             ATTR_TRACKER_CONNECTION: connection,
             ATTR_TRACKER_DOWN_SPEED: down_speed,
@@ -3007,6 +3021,10 @@ class LuciUpdater(DataUpdateCoordinator):
             target_id = integration[UPDATER]._entry_id
             target_containment = manager_for(self.hass, target_id)
             target_row = integration[UPDATER].devices[device[ATTR_TRACKER_MAC]]
+            # The source record may have a different name from the receiving node.
+            _device[ATTR_TRACKER_NAME] = _client_name(
+                device[ATTR_TRACKER_MAC], device.get("name"), target_row.get(ATTR_TRACKER_NAME)
+            )
             if (target_containment and target_row.get('_independent_containment')
                     and containment is not target_containment):
                 for attr in ('entry_id', 'updater_entry_id', 'router_mac', 'connection',
