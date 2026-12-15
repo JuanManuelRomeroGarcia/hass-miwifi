@@ -870,6 +870,13 @@ class MiWifiDeviceAttributeSensor(CoordinatorEntity, SensorEntity):
         )
 
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self.entity_description.key in (KEY_SIGNAL_QUALITY, ATTR_TRACKER_SIGNAL):
+            self.async_on_remove(async_dispatcher_connect(
+                self.hass, f"{DOMAIN}_signal_{self._mac}", self.async_write_ha_state
+            ))
+
     def _handle_coordinator_update(self) -> None:
         self.async_write_ha_state()
 

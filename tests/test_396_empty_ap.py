@@ -133,6 +133,23 @@ async def test_registered_tracker_empty_ap(hass_storage, ap_first, overlap):
                 assert dr.async_get(hass).async_get(device_id).via_device_id == via
                 assert events.count(CLIENT) == 1
 
+                # Refresh presence without polling the AP, then fire only the radio expiry.
+                group = manager_for(hass, main.entry_id)
+                deadline = group.ap_deadlines[CLIENT]
+                with patch("custom_components.miwifi.ownership_containment.monotonic") as clock:
+                    clock.return_value = deadline - 10
+                    await principal.async_refresh()
+                    await hass.async_block_till_done()
+                    assert hass.states.get(eid).attributes["signal"] == 64
+                    clock.return_value = deadline + 1
+                    group.expiry_timer.cancel()
+                    group._expire(hass)
+                    assert hass.states.get(eid).state == "home"
+                    assert live._device["association_confirmed"]
+                    for data in (live._device, domain["devices_cache"][CLIENT], principal.devices[CLIENT]):
+                        assert data["signal"] is data["signal_unit"] is data["signal_source"] is None
+                    assert hass.states.get(eid).attributes.get("signal") is None
+
 
 async def test_ap_radio_cannot_reuse_a_ticket_after_roaming(hass, nodes):
     main = nodes("192.0.2.1", MAIN, Mode.DEFAULT)

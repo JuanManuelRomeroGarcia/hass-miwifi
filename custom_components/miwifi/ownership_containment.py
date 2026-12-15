@@ -183,6 +183,16 @@ def manager_for(hass, entry_id):
 _NO_SIGNAL = (None, None, None)
 
 
+def _notify_signal(hass, clients):
+    """Refresh signal sensors between coordinator polls."""
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+    if isinstance(hass, HomeAssistant):
+        for mac in clients:
+            async_dispatcher_send(hass, f'{DOMAIN}_signal_{mac}')
+
+
 def _mark_unconfirmed(hass, members, clients, *, signal_only=False):
     changes = dict.fromkeys(('signal', 'signal_unit', 'signal_source'))
     if not signal_only:
@@ -205,6 +215,7 @@ def _mark_unconfirmed(hass, members, clients, *, signal_only=False):
                 and row.get('_independent_containment') and row.get('association_confirmed')):
             tracker._device = {**row, **changes}
             tracker.async_write_ha_state()
+    _notify_signal(hass, clients)
 
 
 def invalidate_entry(hass, entry_id):
@@ -257,6 +268,7 @@ class Containment:
         self.fingerprint = fingerprint
         self.decisions = {}
         self.signals = {}
+        self.ap_deadlines = {}
         self.last_ap_radio = {}
         self.hosts = {}
         self.sequence = 0
@@ -293,6 +305,7 @@ class Containment:
             key = mac.strip().upper()
             self.decisions.pop(key, None)
             self.signals.pop(key, None)
+            self.ap_deadlines.pop(key, None)
             self.hosts.pop(key, None)
             self.last.pop(key, None)
             self.owner_instances.pop(key, None)
@@ -304,6 +317,7 @@ class Containment:
         self.purge_generation += 1
         self.decisions.clear()
         self.signals.clear()
+        self.ap_deadlines.clear()
         self.last_ap_radio.clear()
         self.last.clear()
         self.source_instance = None
@@ -317,6 +331,7 @@ class Containment:
         loop = getattr(hass, 'loop', None)
         deadlines = [decision.received_at + decision.ttl for decision in self.decisions.values()
                      if decision.status is OwnershipStatus.CONFIRMED]
+        deadlines.extend(self.ap_deadlines.values())
         if loop is None or not deadlines:
             return
         deadline = nextafter(min(deadlines), inf)
@@ -332,11 +347,21 @@ class Containment:
             if decision.status is OwnershipStatus.CONFIRMED and current.status is OwnershipStatus.INDETERMINATE:
                 self.decisions[mac] = current
                 self.signals.pop(mac, None)
+                self.ap_deadlines.pop(mac, None)
                 self.owner_instances.pop(mac, None)
                 expired.add(mac)
         if expired:
             _mark_unconfirmed(hass, {self.principal, *self.aliases.values()}, expired)
+        self._clear_ap_radio(hass, {mac for mac, end in self.ap_deadlines.items() if now > end})
         self.schedule_expiry(hass)
+
+    def _clear_ap_radio(self, hass, clients):
+        if not clients:
+            return
+        for mac in clients:
+            self.ap_deadlines.pop(mac, None)
+            self.signals[mac] = _NO_SIGNAL
+        _mark_unconfirmed(hass, {self.principal, *self.aliases.values()}, clients, signal_only=True)
 
     def observe(self, updater, ticket, response):
         current = updater.hass.data.get(DOMAIN, {}).get(updater._entry_id, {}).get('updater')
@@ -371,6 +396,7 @@ class Containment:
                 principal_authoritative=True, empty_parent_direct=True,
                 connection=updater._resolve_connection(row), relation=relation)
             previous = self.decisions.get(mac)
+            previous_target = self.owner_instances.get(mac)
             decision = decide_observation(previous, observation, relation, now=now)
             if decision.status is OwnershipStatus.CONFIRMED and decision.owner != self.principal:
                 target = updater.hass.data.get(DOMAIN, {}).get(decision.owner, {}).get('updater')
@@ -382,19 +408,25 @@ class Containment:
             else:
                 self.owner_instances.pop(mac, None)
             self.decisions[mac] = decision
-            # A measurement belongs to one accepted census, with its existing
-            # monotonic deadline. A new decision cannot renew an old sample.
+            # Only independent AP quality outlives its census. A fresh
+            # association must never extend the radio measurement's TTL.
             if (decision is not previous and decision.status is OwnershipStatus.CONFIRMED
                     and decision.connection not in (None, str(Connection.LAN))
                     and str(row.get('online', 1)) == '1'):
                 missing.discard(mac)
-                self.signals[mac] = _NO_SIGNAL
+                if mac not in self.ap_deadlines:
+                    self.signals[mac] = _NO_SIGNAL
+                elif (now > self.ap_deadlines[mac] or previous.owner != decision.owner
+                      or previous.connection != decision.connection
+                      or previous_target is not self.owner_instances.get(mac)):
+                    self._clear_ap_radio(updater.hass, {mac})
             if previous and previous.status is OwnershipStatus.CONFIRMED and decision.status is OwnershipStatus.INDETERMINATE:
                 _mark_unconfirmed(updater.hass, {self.principal, *self.aliases.values()}, {mac})
             self.last[mac] = ticket[0]
         if missing:
             for mac in missing:
                 self.signals.pop(mac, None)
+                self.ap_deadlines.pop(mac, None)
             _mark_unconfirmed(updater.hass, {self.principal, *self.aliases.values()},
                               missing, signal_only=True)
         self.schedule_expiry(updater.hass)
@@ -408,6 +440,7 @@ class Containment:
         principal = updater is self.source_instance and ticket[0] == self.last[mac]
         owner = updater is self.owner_instances.get(mac, self.source_instance)
         if rssi is not None and (principal or owner):
+            self.ap_deadlines.pop(mac, None)
             self.signals[mac] = (rssi, 'dBm', 'misystem/device_list')
         elif owner and self.signals[mac][1] != 'dBm':
             try:
@@ -416,6 +449,8 @@ class Containment:
                 return
             if 0 <= value <= 100:
                 self.signals[mac] = (value, '%', 'wifi_connect_devices')
+                if decision.owner != self.principal:
+                    self.ap_deadlines[mac] = monotonic() + decision.ttl
 
     def publish_ap_radio(self, updater, ticket, radio):
         """Publish live radio metrics without changing client ownership."""
@@ -451,6 +486,8 @@ class Containment:
                 updates[mac] = dict(zip(
                     ('signal', 'signal_unit', 'signal_source'), current))
 
+        # An identical live reading also refreshes the deadline.
+        self.schedule_expiry(hass)
         if not updates:
             return
 
@@ -481,6 +518,7 @@ class Containment:
             if update_row(row):
                 tracker._device = row
                 tracker.async_write_ha_state()
+        _notify_signal(hass, updates)
 
     def overlay(self, hass, source, row):
         current = hass.data.get(DOMAIN, {}).get(self.principal, {}).get('updater')
@@ -537,6 +575,9 @@ class Containment:
             row['association_confirmed'] = False
         if not row['association_confirmed']:
             self.signals.pop(mac, None)
+            self.ap_deadlines.pop(mac, None)
+        elif mac in self.ap_deadlines and monotonic() > self.ap_deadlines[mac]:
+            self._clear_ap_radio(hass, {mac})
         row['signal'], row['signal_unit'], row['signal_source'] = self.signals.get(mac, _NO_SIGNAL)
 
         row['_independent_containment'] = True
