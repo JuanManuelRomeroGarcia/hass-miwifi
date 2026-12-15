@@ -668,6 +668,7 @@ class ClientValuesWithoutDataTests(unittest.TestCase):
         skip_attrs = next(item for item in tree.body if isinstance(item, ast.AnnAssign)
                           and isinstance(item.target, ast.Name) and item.target.id == 'REPEATER_SKIP_ATTRS')
         env['REPEATER_SKIP_ATTRS'] = eval(compile(ast.Expression(skip_attrs.value), 'updater.py', 'eval'), env)
+        load_function('updater.py', '_client_name', env)
         cls = load_class('updater.py', 'LuciUpdater', env, {'_build_device', '_mass_update_device'})
         self.updater = cls.__new__(cls)
         self.updater.hass = SimpleNamespace()

@@ -410,3 +410,53 @@ async def test_nodes_without_the_merge_take_each_census_whole(nodes, mode, force
         "Phone renamed", "192.0.2.151", "0:03:20", 30, -71, 1200
     )
     assert main.devices[WIRED][ATTR_TRACKER_ONLINE] == "0:20:00"
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        {},
+        {"name": None},
+        {"name": "  "},
+        {"name": WIFI.lower().replace(":", "-")},
+        {"name": WIFI.replace(":", "")},
+    ],
+    ids=["missing", "null", "blank", "dashed-mac", "compact-mac"],
+)
+@pytest.mark.parametrize("ap_mode", [False, True], ids=["router", "ap"])
+async def test_incomplete_census_preserves_the_known_client_name(nodes, observation, ap_mode):
+    main = nodes(MAIN_IP, MAIN_MAC, Mode.ACCESS_POINT if ap_mode else Mode.DEFAULT, ap_mode=ap_mode)
+    await _main_census(main, FIRST)
+    existing = main.devices[WIFI]
+    previous_identity = tuple(existing.get(key) for key in ("entry_id", "updater_entry_id", "router_mac", "first_seen"))
+    incomplete = _row(WIFI, ip="192.0.2.151", uptime=200, speed=30)
+    incomplete.pop("name")
+    incomplete.update(observation)
+    _radio(main, {})
+    _census(main, [incomplete])
+
+    await _poll(main)
+
+    record = main.devices[WIFI]
+    assert record[ATTR_TRACKER_NAME] == "Phone"
+    assert record[ATTR_TRACKER_IP] == "192.0.2.151"
+    assert tuple(record.get(key) for key in ("entry_id", "updater_entry_id", "router_mac", "first_seen")) == previous_identity
+
+    await _main_census(main, SECOND)
+    assert main.devices[WIFI][ATTR_TRACKER_NAME] == "Phone renamed"
+
+
+async def test_incomplete_cross_node_update_keeps_the_receiving_nodes_name(nodes):
+    main = nodes(MAIN_IP, MAIN_MAC, Mode.DEFAULT)
+    leaf = nodes(LEAF_IP, LEAF_MAC, Mode.MESH_NODE)
+    main.devices[WIFI] = {ATTR_TRACKER_NAME: "Source name"}
+    leaf.devices[WIFI] = {ATTR_TRACKER_NAME: "Receiving name"}
+    integrations = {LEAF_IP: {UPDATER: leaf}}
+    incoming = {"mac": WIFI, "name": WIFI, "online": 1, ATTR_TRACKER_ENTRY_ID: leaf._entry_id}
+
+    assert main._mass_update_device(incoming, integrations)
+    assert leaf.devices[WIFI][ATTR_TRACKER_NAME] == "Receiving name"
+    assert main.devices[WIFI][ATTR_TRACKER_NAME] == "Source name"
+
+    assert main._mass_update_device({**incoming, "name": "Explicit rename"}, integrations)
+    assert leaf.devices[WIFI][ATTR_TRACKER_NAME] == "Explicit rename"

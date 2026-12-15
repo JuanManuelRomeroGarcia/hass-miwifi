@@ -355,7 +355,8 @@ def test_external_router_cannot_overwrite_managed_copy():
     outsider._build_device = lambda *_: {'mac': CLIENT, 'entry_id': 'outside',
         'updater_entry_id': 'outside', 'router_mac': '02:00:00:00:00:99',
         'connection': Connection.LAN, 'name': 'updated'}
-    assert outsider._mass_update_device({'mac': CLIENT}, {'192.0.2.1': {'updater': target}})
+    assert outsider._mass_update_device({'mac': CLIENT, 'name': 'updated'},
+                                        {'192.0.2.1': {'updater': target}})
     result = target.devices[CLIENT]
     for key in ('entry_id', 'updater_entry_id', 'router_mac', 'connection',
                 'association_confirmed', 'observed_router_mac', 'observed_entry_id'):
