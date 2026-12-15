@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.13.10 — 2026-12-15
+
+### Fixes
+
+- **Independent access point signal (#414):** Keep a valid signal reading across equivalent client censuses instead of dropping it between router polls. Readings still expire independently and are cleared when the assignment changes. No extra router queries or changes to native Xiaomi Mesh routing.
+- **Client names (#415):** Keep the last valid name when a census omits the name, reports it blank, or returns the client's own MAC as a placeholder. Explicit renames still work.
+
+The signal fix was verified by @carpshark on independent R3/R4 access points with a BE7000 as the main router. Independent AP containment remains experimental and off by default. This update does not fix R4 presence gaps or change Guest Wi-Fi configuration.
+
+Restart Home Assistant after updating.
+
 ## 3.13.9 — 2026-12-14
 
 ### Fixes
