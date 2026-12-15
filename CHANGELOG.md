@@ -1,5 +1,76 @@
 # Changelog
 
+## 3.13.10 — 2026-12-15
+
+### Fixes
+
+- **Independent access point signal (#414):** Keep a valid signal reading across equivalent client censuses instead of dropping it between router polls. Readings still expire independently and are cleared when the assignment changes. No extra router queries or changes to native Xiaomi Mesh routing.
+- **Client names (#415):** Keep the last valid name when a census omits the name, reports it blank, or returns the client's own MAC as a placeholder. Explicit renames still work.
+
+The signal fix was verified by @carpshark on independent R3/R4 access points with a BE7000 as the main router. Independent AP containment remains experimental and off by default. This update does not fix R4 presence gaps or change Guest Wi-Fi configuration.
+
+Restart Home Assistant after updating.
+
+## 3.13.9 — 2026-12-14
+
+### Fixes
+
+- Correct the guest Wi-Fi state shown in Settings: prefer the router's operational status over its configured enabled flag, including string and numeric boolean values (#397, #411).
+- Ignore malformed Home Assistant device registry identifiers when configuring MAC replacement rules (#409, #412). Separate client-name discovery and notification filtering requests are not included.
+
+### Router capabilities and panel
+
+- Add explicit model, firmware and role profiles for verified router capabilities, with normal fallback behaviour for unknown combinations (#413).
+- Add on-demand thermal/fan and MultiWAN information for verified RC01 gateway firmware, steering information for verified RC06 Mesh leaf firmware, and supported port, backhaul, WPS and NFC details. No extra periodic polling or new router setters.
+- Present unified Wi-Fi controls with separate read-only secondary radio details. Expose read-only IoT network state, SSID and encryption on verified RC01 firmware; no IoT configuration writes. Retain independent guest and IoT networks.
+
+### Experimental independent AP tracking (#396, #406)
+
+- Add explicitly configured independent AP containment, disabled by default. Keep tracker identity, coordinator and device link stable while reporting the observed serving router separately.
+- Use fresh principal census evidence and configured parent aliases; reject contradictory native Mesh topology and conflicting groups. Clear unconfirmed associations when evidence expires or a participating entry reloads.
+- Recover existing trackers when independent AP client lists are empty or unavailable. Persist eligible observations and preserve already restored timestamps across subsequent copies.
+- Publish fresh AP radio quality without additional API requests, rejecting stale observations and values outside the supported range. Native Mesh routing remains on its existing path.
+- Physical pilot with a BE7000 principal and independent Mi Router 3/4 APs: unavailable trackers reduced from 15 to 0; entity IDs preserved across two restarts. Wired native Mesh roaming also validated on BE10000/BE7000. Thanks to @carpshark for extensive testing.
+
+### Validation and known limitations
+
+- The integrated functional candidate passed all 11 CI jobs before and after merge, including Home Assistant 2026.10–2026.12 maintained and legacy tests, HACS, hassfest, regression and CodeQL.
+- Independent AP containment remains experimental. Wireless native Mesh backhaul and physical rollback on this exact candidate have not been verified. Back up the full Home Assistant configuration and persistent storage before opting in; restart Home Assistant after updating.
+- Startup first_seen persistence, intermittent R4 radio quality, unverified signal values above 100 and legacy AP counters remain follow-up items. Further client-name provenance improvements (#399) and guest configuration write-path changes (#398) are not included. The historical combined beta (#400) was closed without merging.
+- Retain the credential and diagnostic protections introduced in 3.13.8.
+
+## 3.13.8 — 2026-12-11
+
+- Security: extend credential redaction across Home Assistant diagnostics, router dumps and WAN debug logs, including additional vendor-specific password fields.
+- Protect credential-bearing URL parameters and known credential echoes in exported diagnostic data.
+- Avoid retaining non-JSON router response bodies in diagnostics and reduce sensitive response logging in Wi-Fi and NAT services.
+- Filter recognizable credential-bearing lines from downloaded log archives without modifying the original logs.
+- Extend security regression coverage and validate private archive contents.
+- Previously exported diagnostics and logs are not retroactively sanitized. Review them before sharing and rotate potentially exposed credentials.
+- No changes to Mesh roaming, tracker ownership or router control features. Restart Home Assistant after updating.
+
+
+## 3.13.7 — 2026-12-08
+
+- Add five CB0401V2-only IPv6 diagnostic entities using the existing mobile network response, without additional router requests (#402, #404). Interface state does not establish internet reachability.
+- Redact sensitive CPE diagnostic data and pseudonymize client identifiers per export without modifying live device records.
+- Restore tracker compatibility with Home Assistant 2026.11 split saved-state indexes and preserve customized client names (#401, #404; thanks to @jcisio and @brembygit).
+- Extend maintained and legacy CI coverage to Home Assistant 2026.10, 2026.11 and 2026.12. Physical CB0401V2 IPv6 and tracker testing by @Fitosoft confirmed normal operation; absent-client startup availability and first_seen persistence remain follow-up observations.
+- Restart Home Assistant after updating. Experimental Mesh and router API work is not included.
+
+## 3.13.6 — 2026-11-08
+
+- Protect PPPoE and VPN client credentials in downloaded WAN debug logs. Recursively mask non-empty `username`, `password`, `passwd`, `pppoe_passwd`, `token`, `stok` and `key` fields at any depth, including nested lists, while retaining empty-field visibility (#392, thanks to @brembygit).
+- Sanitize only the debug-log copy; preserve the original router response, WAN state/link, IP and connection-type sensor values. Extend regression coverage for both credential sets, nested structures, empty fields and non-dictionary responses.
+- Existing log archives generated before this fix are not retroactively sanitized. Review or delete any previously downloaded debug logs that may contain credentials.
+- No router model or panel feature changes. Update through HACS / Home Assistant Marketplace and restart Home Assistant to apply the updated integration.
+
+## 3.13.5 — 2026-11-07
+
+- Restore manifest-driven frontend cache versioning across the bundled panel, router, pages, components and translation modules (#393). Prevent duplicate ES module instances that caused untranslated labels in v3.13.4.
+- Generate version-resolved panel assets locally in the Home Assistant configuration area without modifying HACS-managed integration files or downloading remote code. Keep `manifest.json` as the single source of truth and preserve the `__MIWIFI_VERSION__` placeholder in the bundled source.
+- Extend packaging regression checks; validate with HACS, hassfest, CodeQL and Home Assistant test suites. Panel translations were subsequently confirmed working in a real Home Assistant installation.
+
 ## 3.13.4 — 2026-11-07
 
 - Remove the forced full-page reload on WebSocket disconnection in the MiWiFi panel. Home Assistant can reconnect without discarding unsaved form state; retain periodic refresh behavior (#391).

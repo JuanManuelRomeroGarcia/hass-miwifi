@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 import time
 from time import monotonic
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock
 
@@ -119,9 +119,18 @@ def load_updater(integrations):
         "CONF_IP_ADDRESS": "ip_address",
         "LuciError": type("LuciError", (Exception,), {}),
         "get_purged_clients": lambda hass: Mock(async_blocked=AsyncMock(return_value=False)),
+        # These AST-isolated tests model the default, disabled containment path.
+        "manager_for": lambda hass, entry_id: None,
         "get_mac_replacement": lambda hass: Mock(async_candidates=AsyncMock(return_value=set())),
         "async_retire_macs": AsyncMock(),
     }
+
+    # Load the real predicate without importing Home Assistant's storage layer.
+    confirmed_online = next(
+        item for item in _parse("purged_clients.py").body
+        if isinstance(item, ast.FunctionDef) and item.name == "_confirmed_online"
+    )
+    _exec(confirmed_online, "purged_clients.py", namespace)
 
     # Module-level helpers and constants the counter paths may call. Taken by
     # kind rather than by name, so a helper added to device_list is picked up.
@@ -252,6 +261,26 @@ OWN_COUNTERS = {"devices": 4, "devices_lan": 2, "devices_2_4": 1, "devices_5_0":
 
 
 class SelfCountedClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unrelated_mesh_parent_is_routed_even_with_a_pending_decision(self):
+        mesh = Mesh()
+        main = mesh.add(MAIN_IP, MAIN_MAC, Mode.MESH)
+        native = mesh.add(LEAF_IP, LEAF_MAC, Mode.MESH_NODE)
+        row = client(42, Connection.WIFI_2_4, parent=LEAF_MAC)
+        manager = SimpleNamespace(
+            principal=main._entry_id,
+            record_signal=Mock(),
+            decisions={row['mac']: object()},
+            begin=lambda updater: object(), observe=lambda *args: None,
+            should_intercept=lambda *args: False,
+            overlay=lambda hass, entry_id, value: value,
+        )
+        mesh.cls._async_prepare_device_list.__globals__['manager_for'] = (
+            lambda hass, entry_id: manager if hass is main.hass else None
+        )
+        await cycle(main, [node(LEAF_MAC, LEAF_IP), row])
+        self.assertIn(row['mac'], native.devices)
+        manager.record_signal.assert_called_once()
+
     async def test_parent_census_reclaims_restored_moved_client(self):
         mesh = Mesh()
         main = mesh.add(MAIN_IP, MAIN_MAC, Mode.DEFAULT)

@@ -1,4 +1,6 @@
 import { getRouterImage } from "./utils.js?v=__MIWIFI_VERSION__";
+import "../components/miwifi-router-specific.js?v=__MIWIFI_VERSION__";
+import "../components/miwifi-wifi-switches.js?v=__MIWIFI_VERSION__";
 import { html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
 import { renderToggle, renderSelects } from "./utils.js?v=__MIWIFI_VERSION__";
 import { localize } from "../translations/localize.js?v=__MIWIFI_VERSION__";
@@ -111,16 +113,18 @@ export async function renderMesh(hass) {
               .replace(/:/g, "_");
 
             const icon = getRouterImage(leaf.hardware);
+            const capabilities = sensor?.attributes?.router_capabilities;
+            const unified = typeof sensor?.attributes?.wifi_unified === "boolean" ? sensor.attributes.wifi_unified : null;
 
             const switches = mac
               ? Object.values(hass.states).filter((e) =>
-                  e.entity_id.startsWith("switch.miwifi_" + mac)
+                  e.entity_id.startsWith("switch.miwifi_" + mac + "_")
                 )
               : [];
 
             const selects = mac
               ? Object.values(hass.states).filter((e) =>
-                  e.entity_id.startsWith("select.miwifi_" + mac)
+                  e.entity_id.startsWith("select.miwifi_" + mac + "_")
                 )
               : [];
 
@@ -137,12 +141,18 @@ export async function renderMesh(hass) {
                   ${localize("estado")}: ${localize("status_connected")}
                 </div>
 
+                ${capabilities?.router_specific ? html`<miwifi-router-specific embedded .hass=${hass} .scope=${"mesh"}
+                  .routerMac=${sensor?.attributes?.graph?.mac || leaf.mac || ""} .routerIp=${leaf.ip || ""}></miwifi-router-specific>` : ""}
+
                 ${mac
                   ? html`
-                      <div class="section">
-                        <h3>${localize("settings_wifi_switches")}</h3>
-                        ${switches.map((sw) => renderToggle(hass, sw))}
-                      </div>
+                      ${capabilities?.unified_wifi ? html`<miwifi-wifi-switches .hass=${hass} .switches=${switches}
+                        .routerMac=${sensor?.attributes?.graph?.mac || leaf.mac || ""}
+                        .routerIp=${leaf.ip || ""} .unified=${unified}></miwifi-wifi-switches>` : html`
+                        <div class="section">
+                          <h3>${localize("settings_wifi_switches")}</h3>
+                          ${switches.map((sw) => renderToggle(hass, sw))}
+                        </div>`}
 
                       <div class="section">
                         <h3>${localize("settings_channels")}</h3>
