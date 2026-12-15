@@ -289,14 +289,33 @@ async def test_two_independent_aps_from_normal_setup(hass, local_row):
         assert await hass.config_entries.async_setup(main_entry.entry_id)
         await hass.async_block_till_done()
         assert hass.data[DOMAIN]['devices_cache'][CLIENT]['association_confirmed']
-        # Disable both pilot relations using the real config-entry listener.
+        # While entries reload, an automatic principal poll is allowed, but
+        # must not provide a fresh sighting before we check invalidation.
+        from custom_components.miwifi.ownership_containment import manager_for
+        previous_manager = manager_for(hass, main_entry.entry_id)
+        assert previous_manager.decisions[CLIENT].owner == main_entry.entry_id
+        live_census = main_api.device_list.side_effect
+        main_api.device_list.side_effect = lambda: {'code': 0, 'list': []}
         for entry in (ap_entry, ap2_entry):
             hass.config_entries.async_update_entry(entry, options={**entry.options, 'independent_ap_confirmed': False})
         await hass.async_block_till_done()
-        from custom_components.miwifi.ownership_containment import manager_for
         assert manager_for(hass, main_entry.entry_id) is None
-        # Re-enabling a relation cannot reuse the previous manager's evidence.
+        assert not previous_manager.decisions
+
         hass.config_entries.async_update_entry(ap_entry, options={**ap_entry.options, 'independent_ap_confirmed': True})
         await hass.async_block_till_done()
         manager = manager_for(hass, main_entry.entry_id)
+        assert manager is not previous_manager
         assert CLIENT not in manager.decisions
+        assert not hass.data[DOMAIN]['devices_cache'][CLIENT]['association_confirmed']
+
+        # Once the new principal census is allowed, the same client is
+        # legitimately confirmed again.
+        main_api.device_list.side_effect = live_census
+        reloaded_main = hass.data[DOMAIN][main_entry.entry_id][UPDATER]
+        await reloaded_main.async_refresh()
+        await hass.async_block_till_done()
+        assert manager_for(hass, main_entry.entry_id) is manager
+        decision = manager.decisions[CLIENT]
+        assert decision.source == decision.owner == main_entry.entry_id
+        assert hass.data[DOMAIN]['devices_cache'][CLIENT]['association_confirmed']
