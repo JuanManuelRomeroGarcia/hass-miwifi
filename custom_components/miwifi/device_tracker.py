@@ -612,8 +612,9 @@ async def async_setup_entry(
         finally:
             creating.discard(unique_id)
 
-        # Restored rows and reloaded independent trackers are already known.
-        if new_device.get(ATTR_TRACKER_IS_RESTORED) or (containment and existing_entity_id):
+        # Restored rows and any tracker already present in the entity registry
+        # are already known across restarts and mesh roaming.
+        if new_device.get(ATTR_TRACKER_IS_RESTORED) or existing_entity_id:
             return
 
         # New-device notifier (kept as you had it)
