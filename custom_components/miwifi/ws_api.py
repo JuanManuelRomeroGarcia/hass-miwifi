@@ -10,70 +10,47 @@ from .mac_replacement import get_mac_replacement
 from .registry import get_device
 
 
-@websocket_api.websocket_command({"type": "miwifi/iot_read", "router_mac": str})
-@websocket_api.require_admin
-@websocket_api.async_response
-async def websocket_iot_read(hass: HomeAssistant, connection, msg) -> None:
-    from .iot_wifi import IotError, manager, supported
-    normalize = lambda value: str(value or "").lower().replace(":", "").replace("-", "")
-    matches = []
+
+def _profiled_routers(hass):
+    from .router_capabilities import profile_for
+
     for entry in hass.config_entries.async_entries(DOMAIN):
         stored = hass.data.get(DOMAIN, {}).get(entry.entry_id)
         updater = stored.get(UPDATER) if isinstance(stored, dict) else None
-        if updater is None or not supported(updater):
-            continue
-        data = updater.data or {}
-        graph = (data.get("topo_graph") or {}).get("graph") or {}
-        if normalize(msg["router_mac"]) and normalize(msg["router_mac"]) in {
-            normalize(data.get(ATTR_DEVICE_MAC_ADDRESS)), normalize(graph.get("mac"))
-        }:
-            matches.append(entry.entry_id)
-    if len(matches) != 1:
-        connection.send_error(msg["id"], "unsupported", "IoT configuration is not verified for this router.")
-        return
-    try:
-        result = await manager(hass, matches[0]).read()
-    except IotError as err:
-        connection.send_error(msg["id"], str(err), "IoT configuration could not be read.")
-    else:
-        connection.send_result(msg["id"], result)
+        if updater is not None and profile_for(updater.data or {}):
+            yield entry, updater
 
 
-@websocket_api.websocket_command({"type": "miwifi/iot_write", "entry_id": str,
-    "revision": str, "enabled": bool, "bands": [dict]})
-@websocket_api.require_admin
-@websocket_api.async_response
-async def websocket_iot_write(hass: HomeAssistant, connection, msg) -> None:
-    from .iot_wifi import IotError, manager
-    try:
-        result = await manager(hass, msg["entry_id"]).write(msg["revision"], msg["enabled"], msg["bands"])
-    except IotError as err:
-        connection.send_error(msg["id"], str(err), "Reload IoT configuration and check the router state.")
-    else:
-        connection.send_result(msg["id"], result)
+def _radio_switches(hass, entry_id):
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    return {band: entity_id for band, key in (
+        ("2g", "wifi_2_4"), ("5g", "wifi_5_0"), ("game", "wifi_5_0_game"))
+        if (entity_id := registry.async_get_entity_id("switch", DOMAIN, f"{entry_id}-{key}"))}
+
+
+def _router_identity(updater):
+    data = updater.data or {}
+    graph = (data.get("topo_graph") or {}).get("graph") or {}
+    return {"mac": data.get(ATTR_DEVICE_MAC_ADDRESS) or graph.get("mac"),
+            "graph_mac": graph.get("mac"), "ip": updater.ip,
+            "is_main": graph.get("is_main") is True}
 
 
 @websocket_api.websocket_command({"type": "miwifi/router_wifi_state"})
 @websocket_api.require_admin
 def websocket_router_wifi_state(hass: HomeAssistant, connection, msg) -> None:
-    """Return cached per-router unification flags, without extra router calls."""
-    from homeassistant.helpers import entity_registry as er
-    registry = er.async_get(hass)
+    """Expose cached flags and actual entity IDs for verified routers only."""
+    from .router_capabilities import public_capabilities
+
     routers = []
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        stored = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-        updater = stored.get(UPDATER) if isinstance(stored, dict) else None
-        if updater is None:
-            continue
+    for entry, updater in _profiled_routers(hass):
         data = updater.data or {}
-        graph = (data.get("topo_graph") or {}).get("graph") or {}
         unified = data.get("dual_band")
-        routers.append({"mac": data.get(ATTR_DEVICE_MAC_ADDRESS) or graph.get("mac"),
-                        "graph_mac": graph.get("mac"), "ip": updater.ip,
+        routers.append({**_router_identity(updater), **public_capabilities(data),
                         "unified": unified if isinstance(unified, bool) else None,
-                        "switches": {band: entity_id for band, key in (
-                            ("2g", "wifi_2_4"), ("5g", "wifi_5_0"), ("game", "wifi_5_0_game"))
-                            if (entity_id := registry.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}-{key}"))}})
+                        "switches": _radio_switches(hass, entry.entry_id)})
     connection.send_result(msg["id"], {"routers": routers})
 
 
@@ -81,10 +58,12 @@ def websocket_router_wifi_state(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.require_admin
 @websocket_api.async_response
 async def websocket_router_specific(hass: HomeAssistant, connection, msg) -> None:
-    """Read reviewed RC01/RC06 fields only when requested by an administrator."""
+    """Read reviewed model/firmware/role fields on demand; never write."""
     import asyncio
     from time import monotonic
-    from .router_panel import MODELS, async_panel_reads, model_of
+    from datetime import UTC, datetime
+    from .router_capabilities import profile_for
+    from .router_panel import async_panel_reads
 
     domain = hass.data.setdefault(DOMAIN, {})
     state = domain.setdefault("_router_specific_panel", {"lock": asyncio.Lock()})
@@ -92,27 +71,59 @@ async def websocket_router_specific(hass: HomeAssistant, connection, msg) -> Non
         connection.send_error(msg["id"], "busy", "Router read already in progress.")
         return
     async with state["lock"]:
-        selected = []
-        for entry in hass.config_entries.async_entries(DOMAIN):
-            stored = domain.get(entry.entry_id)
-            updater = stored.get(UPDATER) if isinstance(stored, dict) else None
-            if updater is not None and model_of(updater) in MODELS:
-                selected.append((entry, updater))
-        signature = tuple((entry.entry_id, id(updater)) for entry, updater in selected)
+        selected = list(_profiled_routers(hass))
+        signature = tuple((entry.entry_id, id(updater), profile_for(updater.data or {}))
+                          for entry, updater in selected)
         if state.get("signature") == signature and monotonic() - state.get("time", 0) < 15:
             connection.send_result(msg["id"], state["result"])
             return
         reads = await async_panel_reads([updater for _, updater in selected])
+        current = tuple((entry.entry_id, id(updater), profile_for(updater.data or {}))
+                        for entry, updater in _profiled_routers(hass))
+        if current != signature:
+            connection.send_error(msg["id"], "stale", "Router configuration changed. Reload.")
+            return
         for row, (entry, updater) in zip(reads, selected):
-            row["name"] = _dhcp_router_name(hass, entry, updater)
-            graph = ((updater.data or {}).get("topo_graph") or {}).get("graph") or {}
-            row["is_main"] = graph.get("is_main") is True
-            row["mac"] = (updater.data or {}).get(ATTR_DEVICE_MAC_ADDRESS) or graph.get("mac")
-            row["graph_mac"] = graph.get("mac")
-            row["ip"] = updater.ip
-        from datetime import UTC, datetime
+            row.update(_router_identity(updater), name=_dhcp_router_name(hass, entry, updater))
         result = {"routers": reads, "captured_at": datetime.now(UTC).isoformat()}
         state.update(signature=signature, time=monotonic(), result=result)
+        connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({"type": "miwifi/iot_read", "router_mac": str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_iot_read(hass: HomeAssistant, connection, msg) -> None:
+    """Return read-only IoT metadata without passwords or a write command."""
+    import asyncio
+    from .iot_wifi_read import IotReadError, async_read_iot
+    from .router_capabilities import profile_for
+
+    def normalize(value):
+        return str(value or "").lower().replace(":", "").replace("-", "")
+
+    mac = normalize(msg["router_mac"])
+    matches = [(entry, updater) for entry, updater in _profiled_routers(hass)
+               if profile_for(updater.data or {}).iot_read and mac and mac in {
+                   normalize(_router_identity(updater)["mac"]),
+                   normalize(_router_identity(updater)["graph_mac"])}]
+    if len(matches) != 1:
+        connection.send_error(msg["id"], "unsupported", "IoT read is not verified for this router.")
+        return
+    entry, updater = matches[0]
+    stored = hass.data[DOMAIN][entry.entry_id]
+    lock = stored.setdefault("_iot_read_lock", asyncio.Lock())
+    if lock.locked():
+        connection.send_error(msg["id"], "busy", "IoT read already in progress.")
+        return
+    try:
+        async with lock:
+            result = await async_read_iot(updater)
+            if hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get(UPDATER) is not updater:
+                raise IotReadError("unsupported")
+    except IotReadError as err:
+        connection.send_error(msg["id"], str(err), "IoT configuration could not be read.")
+    else:
         connection.send_result(msg["id"], result)
 
 
@@ -265,6 +276,7 @@ def handle_get_download_url(hass: HomeAssistant, connection, msg) -> None:
     "type": "miwifi/get_wifis",
     
     "hide_sensitive": bool,
+    vol.Optional("router_mac"): str,
 })
 @websocket_api.require_admin  
 @websocket_api.async_response
@@ -272,7 +284,21 @@ async def websocket_get_wifis(hass: HomeAssistant, connection, msg) -> None:
     """Devuelve detalle de wifis (guest/2g/5g/game) consultando al router vía luci."""
     hide_sensitive = bool(msg.get("hide_sensitive", False))
 
-    updater = _pick_updater(hass)
+    # For verified profiles, bind the read to the exact selected router.
+    if "router_mac" in msg:
+        def normalize(value):
+            return str(value or "").lower().replace(":", "").replace("-", "")
+
+        mac = normalize(msg["router_mac"])
+        matches = [updater for _, updater in _profiled_routers(hass)
+                   if mac and mac in {normalize(_router_identity(updater)["mac"]),
+                                      normalize(_router_identity(updater)["graph_mac"])}]
+        if len(matches) != 1:
+            connection.send_error(msg["id"], "unsupported", "Router profile is not available.")
+            return
+        updater = matches[0]
+    else:
+        updater = _pick_updater(hass)
     if updater is None:
         connection.send_error(msg["id"], "no_updater", "No MiWiFi updater available.")
         return
@@ -394,6 +420,7 @@ async def websocket_get_wifis(hass: HomeAssistant, connection, msg) -> None:
             "wifiIndex": _wifi_index_from_device(it.get("device")),
             "ifname": it.get("ifname"),
             "enabled": _norm_bool(it.get("enabled", it.get("status", 0))),
+            "status": it.get("status"),
             "ssid": it.get("ssid"),
             "encryption": it.get("encryption") or it.get("enctype"),
             "hidden": it.get("hidden"),
@@ -411,6 +438,12 @@ async def websocket_get_wifis(hass: HomeAssistant, connection, msg) -> None:
         "game": _pack(_find_game()),
     }
 
-    bsd = (details or {}).get("bsd")
-    unified = True if bsd in (1, "1") else False if bsd in (0, "0") else None
-    connection.send_result(msg["id"], {"wifis": data, "unified": unified})
+    from .router_capabilities import profile_for
+    profile = profile_for(getattr(updater, "data", None) or {})
+    result = {"wifis": data}
+    if profile and profile.unified_wifi:
+        bsd = (details or {}).get("bsd")
+        unified = True if bsd in (1, "1") else False if bsd in (0, "0") else None
+        result.update(_router_identity(updater), unified=unified,
+                      switches=_radio_switches(hass, updater.entry_id))
+    connection.send_result(msg["id"], result)

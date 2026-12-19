@@ -28,9 +28,10 @@
           "enable_panel": "Steuerungs-Panel aktivieren",
           "enable_device_sensors": "Gerätesensoren erstellen (Clients)",
           "enable_port_probe": "Port-Abfrage (80/443) für Geräte-Konfigurations-URL aktivieren",
-          "is_ap_mode": "Access Point / Mesh-Knoten (WAN- und Gateway-Endpunkte überspringen)"
+          "is_ap_mode": "Access-Point-Modus erzwingen (WAN- und Gateway-Endpunkte überspringen)"
         },
         "data_description": {
+          "is_ap_mode": "Bei nativem Mesh für die automatische Erkennung deaktiviert lassen.",
           "stay_online": "Hält einen Client nach der letzten Beobachtung so viele Sekunden zu Hause. Mindestens Abfrageintervall + Anfragezeitlimit. Beginne mit 60 s; langsame Mesh-Netze brauchen eventuell mehr. Höhere Werte verzögern die Abwesenheitserkennung.",
           "scan_interval": "Abstand zwischen geplanten Abfragen. Anfragen benötigen zusätzliche Zeit. Kürzere Intervalle belasten den Router stärker. Berücksichtige den langsamsten meldenden Mesh-Knoten.",
           "timeout": "Wartezeit pro Routeranfrage. Einige Endpunkte verwenden kürzere Grenzen. Dies ist nicht die maximale Dauer einer vollständigen Abfrage und nicht die Anwesenheitsdauer."
@@ -89,9 +90,10 @@
           "is_force_load": "Geräte im Repeater-Modus erzwingen [PRO]",
           "enable_port_probe": "Port-Abfrage (80/443) für Geräte-Konfigurations-URL aktivieren",
           "protocol": "Protokoll",
-          "is_ap_mode": "Access Point / Mesh-Knoten (WAN- und Gateway-Endpunkte überspringen)"
+          "is_ap_mode": "Access-Point-Modus erzwingen (WAN- und Gateway-Endpunkte überspringen)"
         },
         "data_description": {
+          "is_ap_mode": "Bei nativem Mesh für die automatische Erkennung deaktiviert lassen.",
           "stay_online": "Hält einen Client nach der letzten Beobachtung so viele Sekunden zu Hause. Mindestens Abfrageintervall + Anfragezeitlimit. Beginne mit 60 s; langsame Mesh-Netze brauchen eventuell mehr. Höhere Werte verzögern die Abwesenheitserkennung.",
           "scan_interval": "Abstand zwischen geplanten Abfragen. Anfragen benötigen zusätzliche Zeit. Kürzere Intervalle belasten den Router stärker. Berücksichtige den langsamsten meldenden Mesh-Knoten.",
           "timeout": "Wartezeit pro Routeranfrage. Einige Endpunkte verwenden kürzere Grenzen. Dies ist nicht die maximale Dauer einer vollständigen Abfrage und nicht die Anwesenheitsdauer."

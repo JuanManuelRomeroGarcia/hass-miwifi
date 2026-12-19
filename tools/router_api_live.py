@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import getpass
 import hashlib
@@ -32,11 +33,33 @@ if PACKAGE not in sys.modules:
     sys.modules[PACKAGE] = package
 dump = importlib.import_module(PACKAGE + '.router_dump')
 
-CATALOGUE = {q.key: q for q in dump.READ_QUERIES if q.key in {
-    'status', 'topo_graph', 'device_list', 'client_details', 'wifi_connect_devices',
-    'wifi_diag_detail_all', 'port_map', 'thermal_control', 'multiwan_basic',
-    'mesh_backhaul_preference', 'mesh_steering', 'wps_info', 'nfc_info', 'wan_status',
-}}
+# Fixed standalone laboratory policy, intentionally separate from HA polling.
+# Retain the reviewed trial routes and role/model restrictions. HTTP GET is
+# not sufficient to classify a new endpoint as read-only.
+@dataclass(frozen=True)
+class LabRead:
+    path: str
+    main_only: bool = False
+    models: tuple[str, ...] = ()
+    parameters: tuple[tuple[str, object], ...] = ()
+
+
+CATALOGUE = {
+    'status': LabRead('misystem/status'),
+    'topo_graph': LabRead('misystem/topo_graph'),
+    'device_list': LabRead('misystem/devicelist'),
+    'client_details': LabRead('misystem/device_list'),
+    'wifi_connect_devices': LabRead('xqnetwork/wifi_connect_devices'),
+    'wifi_diag_detail_all': LabRead('xqnetwork/wifi_diag_detail_all'),
+    'port_map': LabRead('misystem/get_ps_map', models=('rd08', 'rc01', 'rc06')),
+    'thermal_control': LabRead('misystem/get_temp_control', models=('rc01',)),
+    'multiwan_basic': LabRead('xqnetwork/get_multiwan_basic_info', main_only=True, models=('rc01', 'rc06')),
+    'mesh_backhaul_preference': LabRead('misystem/get_mesh_bh_mode', models=('rc01', 'rc06')),
+    'mesh_steering': LabRead('xqnetwork/get_aimesh_config', models=('rc06',)),
+    'wps_info': LabRead('xqnetwork/get_wps_info', models=('rc01', 'rc06')),
+    'nfc_info': LabRead('xqnetwork/get_nfc_info', models=('rc01', 'rc06')),
+    'wan_status': LabRead('xqnetwork/get_wan_status', main_only=True, models=('rd08', 'rc01', 'rc06')),
+}
 NOTES = {
     'status': 'Estado general; comprobar unidades por campo.',
     'topo_graph': 'Topología informada; puede actualizarse con retraso.',

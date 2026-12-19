@@ -11,6 +11,12 @@ import re
 from time import monotonic
 
 from .exceptions import LuciError
+from .redaction import (
+    credential_text_redactor,
+    is_credential_key,
+    normalize_key,
+    unique_redacted_key,
+)
 
 REQUEST_SECONDS = 4
 ROUTER_SECONDS = 45
@@ -28,7 +34,6 @@ class ReadQuery:
     parameters: tuple[tuple[str, object], ...] = ()
     main_only: bool = False
     rd08_only: bool = False
-    models: tuple[str, ...] = ()
 
 
 # GET alone is not evidence of a read: vendor setters also use GET. Never add a
@@ -43,9 +48,8 @@ READ_QUERIES = (
     ReadQuery("wan_info", "xqnetwork/wan_info", ("network",), main_only=True),
     ReadQuery("multiwan", "misystem/get_ps_service", ("api",), (("service", "multiwan"),), True, True),
     ReadQuery("wan2", "xqnetwork/wan_info", ("api",), (("wan_name", "WAN2"),), True, True),
-    ReadQuery("wan_status", "xqnetwork/get_wan_status", ("api",), main_only=True,
-              models=("rd08", "rc01", "rc06")),
-    ReadQuery("port_map", "misystem/get_ps_map", ("api", "router_specific"), models=("rd08", "rc01", "rc06")),
+    ReadQuery("wan_status", "xqnetwork/get_wan_status", ("api",), main_only=True, rd08_only=True),
+    ReadQuery("port_map", "misystem/get_ps_map", ("api",), main_only=True, rd08_only=True),
     ReadQuery("wifi_detail_all", "xqnetwork/wifi_detail_all", ("network", "wifi_config")),
     ReadQuery("wifi_diag_detail_all", "xqnetwork/wifi_diag_detail_all", ("network", "wifi_config")),
     ReadQuery("wifi_ap_signal", "xqnetwork/wifiap_signal", ("network",)),
@@ -62,20 +66,19 @@ READ_QUERIES = (
     ReadQuery("led", "misystem/led", ("api",)),
     ReadQuery("rom_update", "xqsystem/check_rom_update", ("system",)),
     ReadQuery("flash_permission", "xqsystem/flash_permission", ("system",)),
-    # Explicitly reviewed RC01/RC06 reads, after the existing core catalogue.
-    # Diagnostics only; declarations alone never extend this list or polling.
-    ReadQuery("thermal_control", "misystem/get_temp_control", ("api", "router_specific"), models=("rc01",)),
-    ReadQuery("multiwan_basic", "xqnetwork/get_multiwan_basic_info", ("api", "router_specific"), main_only=True,
-              models=("rc01", "rc06")),
-    ReadQuery("mesh_backhaul_preference", "misystem/get_mesh_bh_mode", ("api", "router_specific"), models=("rc01", "rc06")),
-    ReadQuery("mesh_steering", "xqnetwork/get_aimesh_config", ("api", "router_specific"), models=("rc06",)),
-    ReadQuery("wps_info", "xqnetwork/get_wps_info", ("api", "router_specific"), models=("rc01", "rc06")),
-    ReadQuery("nfc_info", "xqnetwork/get_nfc_info", ("api", "router_specific"), models=("rc01", "rc06")),
 )
 
 
 def _queries(data: dict, full: bool, selected: set[str]) -> list[ReadQuery]:
     queries = [q for q in READ_QUERIES if full or selected.intersection(q.sections)]
+    # Optional scoped reads; ordinary dumps retain their existing catalogue.
+    if "router_specific" in selected:
+        from .router_capabilities import profile_for
+
+        profile = profile_for(data)
+        if profile:
+            queries.extend(ReadQuery(key, path, ("router_specific",))
+                           for key, path in profile.reads)
     if full:
         try:
             adapters = min(4, max(1, int(data.get("wifi_adapter_length") or 2)))
@@ -91,18 +94,6 @@ def _queries(data: dict, full: bool, selected: set[str]) -> list[ReadQuery]:
                 ReadQuery("cpe_newstatus", "xqdtcustom/newstatus", ("api",)),
             ))
     return queries
-
-
-def _read_path(query: ReadQuery, model: str, client) -> str:
-    """Select only reviewed read routes, never arbitrary client overrides."""
-    if query.key == "mode" and model == "rc06":
-        return "xqnetwork/get_netmode"
-    if query.key in ("nat_single", "nat_ranges"):
-        paths = getattr(client, "_api_paths", None)
-        adapted = paths.get("portforward") if isinstance(paths, dict) else None
-        if model == "rc01" or adapted == "xqsystem/portforward":
-            return "xqsystem/portforward"
-    return query.path
 
 
 async def async_collect_reads(updaters: list, options: dict, unsupported: dict) -> dict:
@@ -125,7 +116,6 @@ async def async_collect_reads(updaters: list, options: dict, unsupported: dict) 
     used_bytes = 0
     for index, updater in enumerate(updaters[:MAX_ROUTERS], 1):
         data = updater.data or {}
-        model = str(data.get("model") or str(data.get("device_model", "")).split(".")[-1]).lower()
         main = ((data.get("topo_graph") or {}).get("graph") or {}).get("is_main") is True
         rd08 = str(data.get("model", "")).lower() == "rd08" or str(data.get("device_model", "")).lower() == "xiaomi.router.rd08"
         router = {"router": f"router_{index}", "ip": updater.ip,
@@ -142,16 +132,13 @@ async def async_collect_reads(updaters: list, options: dict, unsupported: dict) 
         router_deadline = min(deadline, monotonic() + ROUTER_SECONDS)
         multiwan_enabled = False
         for query in _queries(data, full, selected):
-            path = _read_path(query, model, updater.luci)
-            record = {"id": query.key, "method": "GET", "path": path,
+            record = {"id": query.key, "method": "GET", "path": query.path,
                       "parameters": dict(query.parameters), "response": None}
             router["requests"].append(record)
             reason = None
             if query.main_only and not main:
                 reason = "main_router_only"
             elif query.rd08_only and not rd08:
-                reason = "unverified_model"
-            elif query.models and model not in query.models:
                 reason = "unverified_model"
             elif query.key == "wan2" and not multiwan_enabled:
                 reason = "multiwan_not_confirmed_enabled"
@@ -171,10 +158,10 @@ async def async_collect_reads(updaters: list, options: dict, unsupported: dict) 
             record["started_at"] = datetime.now(UTC).isoformat()
             response = None
             try:
-                # The catalogue and reviewed alternatives own paths/parameters.
-                # Never use request parameters as a source of router API paths.
+                # The fixed catalogue owns both paths and parameters. Never use
+                # request parameters as a source of router API paths.
                 response = await asyncio.wait_for(
-                    updater.luci.get(path, dict(query.parameters),
+                    updater.luci.get(query.path, dict(query.parameters),
                                      timeout=min(REQUEST_SECONDS, remaining)),
                     timeout=min(REQUEST_SECONDS, remaining),
                 )
@@ -208,7 +195,6 @@ MAC = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])", 
 BARE_MAC = re.compile(r"(?<![0-9a-z])[0-9a-f]{12}(?![0-9a-z])", re.I)
 IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-f]{0,4}:){2,}[0-9a-f:.]*(?:%[a-z0-9_.-]+)?(?![\w:])", re.I)
-SECRET_KEY = re.compile(r"password|passwd|pwd|token|stok|cookie|authorization|secret|nonce|privatekey|psk|key$", re.I)
 IDENTIFIER_KEYS = {"name", "hostname", "devicename", "routername", "nickname", "oname", "pushname", "originname", "routerid", "serial", "sn", "uuid", "duid", "deviceid", "clientid", "entryid", "displayname", "devname", "username", "imei", "locale"}
 
 
@@ -221,6 +207,7 @@ class DumpRedactor:
 
     def __init__(self, hide_identifiers: bool = True, secrets: tuple = ()):
         self.hide_identifiers = hide_identifiers
+        self._credential_text = credential_text_redactor()
         self.secrets = sorted({value for value in secrets if isinstance(value, str) and value}, key=len, reverse=True)
         self.macs: dict[str, str] = {}
         self.ips: dict[str, str] = {}
@@ -232,6 +219,7 @@ class DumpRedactor:
 
     def redact(self, data):
         self._find_secrets(data)
+        self._credential_text = credential_text_redactor(self.secrets)
         # Reserve original addresses before generating valid distinct aliases.
         text = json.dumps(data, default=str)
         self.original_macs = {m.group().replace("-", ":").upper() for m in MAC.finditer(text)}
@@ -248,8 +236,9 @@ class DumpRedactor:
     def _find_secrets(self, value, private=False):
         if isinstance(value, dict):
             for key, child in value.items():
-                normalized = re.sub(r"[^a-z0-9]", "", str(key).lower())
-                self._find_secrets(child, private or bool(SECRET_KEY.search(normalized)))
+                self._find_secrets(
+                    child, private or is_credential_key(key)
+                )
         elif isinstance(value, (list, tuple)):
             for child in value:
                 self._find_secrets(child, private)
@@ -288,8 +277,7 @@ class DumpRedactor:
         return self.ips[value]
 
     def _text(self, value: str, mask_identifiers: bool = True) -> str:
-        for secret in self.secrets:
-            value = value.replace(secret, "REDACTED")
+        value = self._credential_text(value)
         value = re.sub(r"(?i)(;stok=|[?&](?:token|password|pwd|key|nonce)=)[^/\s&#\"<>]+", r"\1REDACTED", value)
         if self.hide_identifiers and mask_identifiers:
             value = MAC.sub(self._mac, value)
@@ -314,15 +302,22 @@ class DumpRedactor:
         return self.ipv6[value]
 
     def _walk(self, value, key=""):
-        normalized = re.sub(r"[^a-z0-9]", "", key.lower())
-        if SECRET_KEY.search(normalized) or normalized in {"key", "wifikey"}:
+        normalized = normalize_key(key)
+        if is_credential_key(key):
             return "REDACTED"
         if isinstance(value, dict):
             # init_info calls the hardware serial "id"; diagnostic query IDs
             # elsewhere are public catalogue keys and must remain readable.
             init_info = "hardware" in value and "romversion" in value
-            return {self._text(str(k)): self._walk(v, "serial" if init_info and k == "id" else str(k))
-                    for k, v in value.items()}
+            result = {}
+            for k, v in value.items():
+                safe_key = unique_redacted_key(
+                    result, self._text(str(k))
+                )
+                result[safe_key] = self._walk(
+                    v, "serial" if init_info and k == "id" else str(k)
+                )
+            return result
         if isinstance(value, (list, tuple)):
             return [self._walk(item, key) for item in value]
         if isinstance(value, str):

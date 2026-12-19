@@ -230,5 +230,5 @@ export async function renderStatus(hass) {
     })),
   ];
   return html`<miwifi-status-data .sections=${sections}></miwifi-status-data>
-    <miwifi-router-specific .hass=${hass}></miwifi-router-specific>`;
+    ${topoSensor?.attributes?.router_capabilities?.router_specific ? html`<miwifi-router-specific .hass=${hass} .routerMac=${graph.mac || ""}></miwifi-router-specific>` : ""}`;
 }

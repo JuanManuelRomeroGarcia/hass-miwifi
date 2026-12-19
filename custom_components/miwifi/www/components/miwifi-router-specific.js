@@ -35,7 +35,9 @@ class MiWiFiRouterSpecific extends LitElement {
   _visibleRouters() {
     const normalize = value => String(value || "").toLowerCase().replace(/[:-]/g, "");
     return (this._data?.routers || []).filter(router => {
-      if (this.scope !== "mesh") return router.is_main === true;
+      if (this.scope !== "mesh") {
+        return router.is_main === true && (!this.routerMac || [router.mac, router.graph_mac].some(mac => normalize(mac) === normalize(this.routerMac)));
+      }
       if (router.is_main !== false) return false;
       if (this.routerMac) return [router.mac, router.graph_mac].some(mac => normalize(mac) === normalize(this.routerMac));
       return !!this.routerIp && router.ip === this.routerIp;
@@ -66,11 +68,11 @@ class MiWiFiRouterSpecific extends LitElement {
       ${this._data ? html`<p><time>${new Date(this._data.captured_at).toLocaleString(this.hass.language)}</time></p>
         ${!routers.length ? html`<p>${localize("router_specific_empty")}</p>` : ""}
         <div class="routers">${routers.map(router => html`<article>
-          ${this.scope !== "mesh" ? html`<h3>${router.name} · ${router.model === "rc01" ? "BE10000" : "BE7000"}</h3>` : ""}
+          ${this.scope !== "mesh" ? html`<h3>${router.name} · ${router.model_name || router.model}</h3>` : ""}
           ${router.failed?.length ? html`<p role="status">${localize("router_specific_partial")}</p>` : ""}
           ${!this._rows(router).length ? html`<p>${localize("status_unavailable")}</p>` : ""}
           <dl>${this._rows(router).map(row => html`<div><dt>${row.label}</dt><dd>${row.value}</dd></div>`)}</dl>
-          ${router.model === "rc01" ? html`<p class="hint">${localize("router_specific_thermal_hint")}</p>` : ""}
+          ${router.thermal ? html`<p class="hint">${localize("router_specific_thermal_hint")}</p>` : ""}
         </article>`)}</div>` : ""}
     </section>`;
   }

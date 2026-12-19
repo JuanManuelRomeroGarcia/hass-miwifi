@@ -82,7 +82,7 @@ For additional setup details, see the [installation guide](https://github.com/Ju
   - [Guía en español](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Mesh-options-es)
 - [Fresh router API diagnostic export](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Router-API-diagnostics) (v3.12.0)
   - [Guía en español](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Router-API-diagnostics-es)
-  - Voluntary HTTP/SSH compatibility testing (standalone PC tools): [English](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Router-API-community) · [Español](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Router-API-community-es)
+  - Voluntary read-only router API compatibility laboratory: [scope and tools](EXPERIMENTAL_API.md).
 
 
 ## Supported routers
@@ -231,8 +231,8 @@ diagnostics download can contain device and network information.
 ## Home Assistant compatibility
 
 The declared HACS minimum remains **Home Assistant 2025.8.0**. Current automated
-compatibility checks cover **2026.9.3** and **2026.10.0**, with the legacy suite also
-required on 2026.10.0. Earlier versions are not covered by the current CI matrix;
+compatibility checks cover **2026.10.0** and **2026.11.0**, with the maintained
+and legacy suites required on both versions. Earlier versions are not covered by the current CI matrix;
 this does not establish that they are incompatible. See the [test guide](tests/README.md)
 and [test workflow](.github/workflows/tests.yml) for the environments being checked.
 

@@ -17,6 +17,7 @@ class MiWiFiWifiSwitches extends LitElement {
   async _load() {
     if (!this.hass?.user?.is_admin) return;
     const session = this.hass.connection || this.hass;
+    const owner = [this.routerMac, this.routerIp];
     let pending;
     try {
       pending = pendingReads.get(session);
@@ -29,12 +30,13 @@ class MiWiFiWifiSwitches extends LitElement {
       const row = result?.routers?.find(router => this.routerMac
         ? [router.mac, router.graph_mac].some(mac => normalize(mac) === normalize(this.routerMac))
         : !!this.routerIp && router.ip === this.routerIp);
+      if (owner[0] !== this.routerMac || owner[1] !== this.routerIp) return;
       this._unified = typeof row?.unified === "boolean" ? row.unified : null;
       this._radioIds = row?.switches || {};
     } catch { /* The topology flag remains a fallback; never guess from switch states. */ }
     finally { if (pendingReads.get(session) === pending) pendingReads.delete(session); }
   }
-  _isUnified() { return this._unified ?? this.unified === true; }
+  _isUnified() { return typeof this.unified === "boolean" ? this.unified : this._unified === true; }
   _band(sw) {
     const id = sw.entity_id;
     const registered = Object.entries(this._radioIds).find(([, entityId]) => entityId === id);

@@ -5,10 +5,7 @@ import math
 
 from .router_dump import async_collect_reads
 
-MODELS = {"rc01": "BE10000", "rc06": "BE7000"}
-def model_of(updater) -> str:
-    data = updater.data or {}
-    return str(data.get("model") or str(data.get("device_model", "")).split(".")[-1]).lower()
+from .router_capabilities import profile_for, public_capabilities
 
 
 def _number(value):
@@ -28,7 +25,8 @@ def _flag(value):
 def panel_metrics(reads: list[dict]) -> dict:
     """Project only understood fields; never expose raw API configuration."""
     responses = {r["id"]: r["response"] for r in reads
-                 if r.get("outcome") == "ok" and isinstance(r.get("response"), dict)}
+                 if r.get("outcome") == "ok" and isinstance(r.get("response"), dict)
+                 and r["response"].get("code", 0) in (0, "0")}
     metrics = {}
     thermal = responses.get("thermal_control", {})
     for section, key, output in (("temp", "curr", "temperature"), ("fan", "speed", "fan_speed")):
@@ -59,10 +57,10 @@ def panel_metrics(reads: list[dict]) -> dict:
 
 
 async def async_panel_reads(updaters: list) -> list[dict]:
-    selected = [updater for updater in updaters if model_of(updater) in MODELS]
+    selected = [updater for updater in updaters if profile_for(updater.data or {})]
     if not selected:
         return []
     report = await async_collect_reads(selected, {"router_specific": True}, {})
-    return [{"model": model_of(updater), "metrics": panel_metrics(router["requests"]),
+    return [{**public_capabilities(updater.data or {}), "metrics": panel_metrics(router["requests"]),
              "failed": [r["id"] for r in router["requests"] if r.get("outcome") in ("error", "timeout", "truncated")]}
             for updater, router in zip(selected, report["routers"])]

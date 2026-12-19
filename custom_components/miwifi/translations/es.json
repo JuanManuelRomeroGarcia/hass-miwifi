@@ -28,9 +28,10 @@
           "enable_panel": "Habilitar panel de control",
           "enable_device_sensors": "Crear sensores de dispositivos (clientes)",
           "enable_port_probe": "Habilitar sondeo de puertos (80/443) para la URL de configuración del dispositivo",
-          "is_ap_mode": "Punto de acceso / nodo mesh (omitir endpoints WAN y de puerta de enlace)"
+          "is_ap_mode": "Forzar modo punto de acceso (omitir endpoints WAN y de puerta de enlace)"
         },
         "data_description": {
+          "is_ap_mode": "En Mesh nativo, deja esta opción desactivada para usar la detección automática.",
           "stay_online": "Mantiene al cliente en casa durante estos segundos desde la última observación. Debe ser al menos escaneo + espera de solicitudes. Empieza con 60 s; una malla lenta puede necesitar más. Aumentarlo retrasa detectar una salida.",
           "scan_interval": "Tiempo entre consultas programadas. Las peticiones añaden tiempo: las lecturas reales pueden estar más separadas. Reducirlo aumenta la carga del router. El margen de presencia debe cubrir al nodo que informa más despacio.",
           "timeout": "Espera de una petición al router. Algunas consultas usan límites más cortos; no es el tiempo máximo de un ciclo completo. Es distinto del margen de presencia."
@@ -89,9 +90,15 @@
           "is_force_load": "Cargar dispositivos forzosamente en modo repetidor [PRO]",
           "enable_port_probe": "Habilitar sondeo de puertos (80/443) para la URL de configuración del dispositivo",
           "protocol": "Protocolo",
-          "is_ap_mode": "Punto de acceso / nodo mesh (omitir endpoints WAN y de puerta de enlace)"
+          "is_ap_mode": "Forzar modo punto de acceso (omitir endpoints WAN y de puerta de enlace)",
+          "independent_ap_primary": "Router principal para la contención del AP independiente",
+          "independent_ap_confirmed": "Confirmar que es un AP independiente (no Mesh nativo)",
+          "independent_ap_parent_alias": "MAC del AP en el campo parent del principal",
+          "independent_parent_empty_direct": "Confirmar que parent vacío significa este principal",
+          "independent_no_native_mesh_confirmed": "Confirmar que este grupo no contiene nodos Mesh nativos"
         },
         "data_description": {
+          "is_ap_mode": "En Mesh nativo, deja esta opción desactivada para usar la detección automática.",
           "stay_online": "Mantiene al cliente en casa durante estos segundos desde la última observación. Debe ser al menos escaneo + espera de solicitudes. Empieza con 60 s; una malla lenta puede necesitar más. Aumentarlo retrasa detectar una salida.",
           "scan_interval": "Tiempo entre consultas programadas. Las peticiones añaden tiempo: las lecturas reales pueden estar más separadas. Reducirlo aumenta la carga del router. El margen de presencia debe cubrir al nodo que informa más despacio.",
           "timeout": "Espera de una petición al router. Algunas consultas usan límites más cortos; no es el tiempo máximo de un ciclo completo. Es distinto del margen de presencia."

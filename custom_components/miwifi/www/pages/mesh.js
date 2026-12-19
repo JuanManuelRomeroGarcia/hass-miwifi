@@ -113,7 +113,8 @@ export async function renderMesh(hass) {
               .replace(/:/g, "_");
 
             const icon = getRouterImage(leaf.hardware);
-            const unified = sensor?.attributes?.wifi_unified === true;
+            const capabilities = sensor?.attributes?.router_capabilities;
+            const unified = typeof sensor?.attributes?.wifi_unified === "boolean" ? sensor.attributes.wifi_unified : null;
 
             const switches = mac
               ? Object.values(hass.states).filter((e) =>
@@ -140,16 +141,18 @@ export async function renderMesh(hass) {
                   ${localize("estado")}: ${localize("status_connected")}
                 </div>
 
-                ${["rc01", "rc06"].includes(String(leaf.hardware || sensor?.attributes?.graph?.hardware || "").toLowerCase())
-                  ? html`<miwifi-router-specific embedded .hass=${hass} .scope=${"mesh"}
-                      .routerMac=${sensor?.attributes?.graph?.mac || leaf.mac || ""}
-                      .routerIp=${leaf.ip || ""}></miwifi-router-specific>` : ""}
+                ${capabilities?.router_specific ? html`<miwifi-router-specific embedded .hass=${hass} .scope=${"mesh"}
+                  .routerMac=${sensor?.attributes?.graph?.mac || leaf.mac || ""} .routerIp=${leaf.ip || ""}></miwifi-router-specific>` : ""}
 
                 ${mac
                   ? html`
-                      <miwifi-wifi-switches .hass=${hass} .switches=${switches}
+                      ${capabilities?.unified_wifi ? html`<miwifi-wifi-switches .hass=${hass} .switches=${switches}
                         .routerMac=${sensor?.attributes?.graph?.mac || leaf.mac || ""}
-                        .routerIp=${leaf.ip || ""} .unified=${unified}></miwifi-wifi-switches>
+                        .routerIp=${leaf.ip || ""} .unified=${unified}></miwifi-wifi-switches>` : html`
+                        <div class="section">
+                          <h3>${localize("settings_wifi_switches")}</h3>
+                          ${switches.map((sw) => renderToggle(hass, sw))}
+                        </div>`}
 
                       <div class="section">
                         <h3>${localize("settings_channels")}</h3>

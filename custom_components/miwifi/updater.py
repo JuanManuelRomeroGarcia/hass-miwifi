@@ -9,6 +9,8 @@ import contextlib
 from .logger import _LOGGER
 from .notifier import MiWiFiNotifier
 from .miwifi_utils import parse_memory_to_mb
+from .ownership_containment import configured_group, manager_for
+from .cpe_ipv6 import is_cb0401v2
 from collections import defaultdict
 
 from .unsupported import get_combined_unsupported
@@ -96,6 +98,7 @@ from .const import (
     ATTR_UPDATE_TITLE,
     ATTR_WIFI_ADAPTER_LENGTH,
     ATTR_WIFI_DATA_FIELDS,
+    CONF_ACTIVITY_DAYS,
     DEFAULT_ACTIVITY_DAYS,
     DEFAULT_CALL_DELAY,
     DEFAULT_MANUFACTURER,
@@ -125,8 +128,15 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from .luci import LuciClient
 from .self_check import async_self_check
 from .mesh_diagnostics import MeshTrace
-from .purged_clients import get_purged_clients
+from .redaction import (
+    CREDENTIAL_FIELDS,
+    collect_credential_values,
+    redact_credentials,
+    redact_echoes,
+)
+from .purged_clients import _confirmed_online, get_purged_clients
 from .mac_replacement import get_mac_replacement, async_retire_macs
+from .router_capabilities import panel_attributes
 
 PREPARE_METHODS: Final = (
     "init",
@@ -273,6 +283,27 @@ def _channel_of(adapter: dict) -> str | None:
     return str(channel)
 
 
+def _detail_rssi(detail):
+    """Parse only the negative dBm field of a matched extended client row."""
+    try:
+        value = int(detail.get("signal"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if -127 <= value < 0 else None
+
+
+def _client_name(mac: str, incoming: Any, previous: Any) -> str:
+    """Keep the last usable name when a census has no name for this client."""
+    mac_compact = mac.replace(":", "").replace("-", "").lower()
+    for value in (incoming, previous):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        compact = value.strip().replace(":", "").replace("-", "").lower()
+        if len(mac_compact) != 12 or compact != mac_compact:
+            return value
+    return mac
+
+
 def _local_now() -> datetime:
     """Home Assistant's local time to the second, without the offset.
 
@@ -287,9 +318,7 @@ def _local_now() -> datetime:
 
 # Keys whose value is kept out of a router answer that is logged: the secrets,
 # and the user names that go with them, which the diagnostics redact too.
-LOG_SECRET_KEYS: Final = frozenset(
-    {"password", "passwd", "pppoe_passwd", "token", "stok", "key", "username"}
-)
+LOG_SECRET_KEYS: Final = CREDENTIAL_FIELDS | {"username"}
 
 
 def _mask_log_secrets(value):
@@ -304,16 +333,16 @@ def _mask_log_secrets(value):
     :return: a copy of it; the answer itself is left untouched
     """
 
-    if isinstance(value, dict):
-        return {
-            key: "***" if key in LOG_SECRET_KEYS and child else _mask_log_secrets(child)
-            for key, child in value.items()
-        }
-
-    if isinstance(value, list):
-        return [_mask_log_secrets(child) for child in value]
-
-    return value
+    secrets = collect_credential_values(
+        value, extra_keys=LOG_SECRET_KEYS
+    )
+    masked = redact_credentials(
+        value,
+        marker="***",
+        extra_keys=LOG_SECRET_KEYS,
+        preserve_empty=True,
+    )
+    return redact_echoes(masked, secrets, marker="***")
 
 
 # Wait after an ask of the diagnostics endpoint that recovered no channel. It
@@ -550,6 +579,7 @@ class LuciUpdater(DataUpdateCoordinator):
 
             self._unsupported = await get_combined_unsupported(self.hass)
 
+            self._fresh_radio = {}
             for method in PREPARE_METHODS:
                 if not self._is_only_login or method == "init":
                     # Routers with dedicated IoT WiFi (e.g. RC01 / RC06):
@@ -968,11 +998,14 @@ class LuciUpdater(DataUpdateCoordinator):
         if "hardware" in response:
             hw = str(response.get("hardware") or "").strip()
             hw_l = hw.lower()
+            if "cb0401" not in hw_l:
+                data.pop("cpe_ipv6_model_exact", None)
 
             # ✅ CB0401V2 / 5G CPE (provider firmwares) - do not block integration
             if "cb0401" in hw_l:
                 self._is_cb0401v2 = True
                 data["cpe_profile"] = "CB0401V2"
+                data["cpe_ipv6_model_exact"] = hw_l == "cb0401v2"
                 data[ATTR_DEVICE_MANUFACTURER] = DEFAULT_MANUFACTURER
                 data.setdefault(ATTR_DEVICE_MODEL, hw)
                 data[ATTR_MODEL] = Model.NOT_KNOWN
@@ -1260,6 +1293,8 @@ class LuciUpdater(DataUpdateCoordinator):
                 )
                 if isinstance(resp, dict):
                     data["mobile_net_info"] = resp
+                    if is_cb0401v2(self):
+                        data["mobile_ipv6_query_ok"] = resp.get("code", 0) in (0, "0")
 
                     info = resp.get("info") if isinstance(resp.get("info"), dict) else {}
                     ipv4info = resp.get("ipv4info") if isinstance(resp.get("ipv4info"), dict) else {}
@@ -1295,11 +1330,15 @@ class LuciUpdater(DataUpdateCoordinator):
                     data["mobile_netmask"] = ipv4_0.get("mask")
                     data["mobile_gw"] = ipv4info.get("gw")
                     data["mobile_dns"] = ipv4info.get("dns")
+                elif is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
 
                 self._cpe_mobile_fail_count = 0
                 self._cpe_mobile_next_try = now
 
             except asyncio.TimeoutError:
+                if is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
                 self._cpe_mobile_fail_count = int(getattr(self, "_cpe_mobile_fail_count", 0) or 0) + 1
                 cooldown = timedelta(minutes=2) if self._cpe_mobile_fail_count < 3 else timedelta(minutes=10)
                 self._cpe_mobile_next_try = now + cooldown
@@ -1309,7 +1348,15 @@ class LuciUpdater(DataUpdateCoordinator):
                     self.ip,
                     cooldown,
                 )
-            except Exception as e:
+            except LuciAuthenticationError:
+                if is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
+                raise
+            except (Exception, LuciError) as e:
+                if is_cb0401v2(self):
+                    data["mobile_ipv6_query_ok"] = False
+                elif isinstance(e, LuciError):
+                    raise
                 self._cpe_mobile_fail_count = int(getattr(self, "_cpe_mobile_fail_count", 0) or 0) + 1
                 cooldown = timedelta(minutes=5)
                 self._cpe_mobile_next_try = now + cooldown
@@ -1883,6 +1930,8 @@ class LuciUpdater(DataUpdateCoordinator):
         if not (self.is_repeater and self.is_force_load):
             self.reset_counter()
 
+        radio_manager = manager_for(self.hass, self._entry_id)
+        radio_ticket = radio_manager.begin(self) if radio_manager else None
         response: dict = await self.luci.wifi_connect_devices()
         trace = getattr(self, "_mesh_trace", None)
         if trace is not None:
@@ -1902,6 +1951,9 @@ class LuciUpdater(DataUpdateCoordinator):
             if isinstance(mac, str) and mac.strip() and mac.strip().upper() not in nodes:
                 signals[mac.strip().upper()] = device.get("signal")
         self._signals = signals
+        self._fresh_radio = signals if response.get("code", 0) == 0 else {}
+        if radio_manager and radio_ticket:
+            radio_manager.publish_ap_radio(self, radio_ticket, self._fresh_radio)
 
         now = dt_util.utcnow()
         macfilter_info: Optional[dict] = None
@@ -2091,6 +2143,9 @@ class LuciUpdater(DataUpdateCoordinator):
     async def _async_prepare_device_list(self, data: dict) -> None:
         """Prepare MiWiFi device list (api/misystem/devicelist)."""
 
+        containment = manager_for(self.hass, self._entry_id)
+        ticket = containment.begin(self) if containment else None
+        radio, self._fresh_radio = getattr(self, "_fresh_radio", {}), {}
         try:
             response: dict = await self.luci.device_list()
         except LuciError as _e:
@@ -2105,6 +2160,12 @@ class LuciUpdater(DataUpdateCoordinator):
             )
             return
 
+        if not isinstance(response, dict) or not isinstance(response.get("list"), list):
+            self._device_list_macs = frozenset()
+            return
+
+        if containment and manager_for(self.hass, self._entry_id) is containment:
+            containment.observe(self, ticket, response)
         await asyncio.sleep(DEFAULT_CALL_DELAY)
 
         # Enrich only the existing active census, never create or remove clients
@@ -2213,6 +2274,11 @@ class LuciUpdater(DataUpdateCoordinator):
             ):
                 detail = {}
             device["_miwifi_details"] = detail
+            if ticket and containment and _confirmed_online(device):
+                # AP quality was already evaluated with its original radio ticket.
+                # A later census must not make a rejected sample fresh again.
+                quality = radio.get(mac_u) if self._entry_id == containment.principal else None
+                containment.record_signal(self, ticket, mac_u, _detail_rssi(detail), quality)
 
             # Keep only the active IP entry
             device["ip"] = [active_ip]
@@ -2236,7 +2302,10 @@ class LuciUpdater(DataUpdateCoordinator):
             parent_mac = device.get("parent")
             parent_mac = parent_mac.strip().upper() if isinstance(parent_mac, str) else ""
 
-            if parent_mac and parent_mac in mac_to_ip:
+            containment = manager_for(self.hass, self._entry_id)
+            if parent_mac and parent_mac in mac_to_ip and not (
+                containment and containment.should_intercept(self.hass, self._entry_id, mac_u, parent_mac)
+            ):
                 # ✅ If this client now belongs to a leaf node, remove any stale
                 # local copy from the current updater immediately.
                 mac_u = str(device.get(ATTR_TRACKER_MAC, "") or "").strip().upper()
@@ -2264,8 +2333,15 @@ class LuciUpdater(DataUpdateCoordinator):
                 action = DeviceAction.SKIP
 
             if ATTR_TRACKER_MAC in device:
-                listed.add(device[ATTR_TRACKER_MAC])
                 await self.add_device(device, action=action)
+                # Another AP's row is not a live tracker on the registered host.
+                if (action == DeviceAction.SKIP and containment and ticket and mac not in listed
+                        and self._entry_id == containment.principal
+                        and containment.last.get(mac) == ticket[0]
+                        and ticket[2] == containment.purge_generation
+                        and _confirmed_online(device)):
+                    self._recover_ap_tracker(mac, containment)
+                listed.add(mac)
 
         self._device_list_macs = frozenset(listed)
 
@@ -2408,6 +2484,13 @@ class LuciUpdater(DataUpdateCoordinator):
                 continue
             if mac in self.devices:
                 continue
+            if device.get("_independent_containment"):
+                # Check expiry before forwarding to an already loaded AP.
+                aliases = configured_group(self.hass).get(self._entry_id, {})
+                if "_independent_store_source" in device and not aliases:
+                    continue
+                if aliases and not self._valid_group_record(mac, device, aliases):
+                    continue
 
             # A store can hold a node's MAC, saved while the node was listed as
             # a client; restoring it would recreate a client that never comes online.
@@ -2441,6 +2524,9 @@ class LuciUpdater(DataUpdateCoordinator):
             except ValueError:
                 device[ATTR_TRACKER_CONNECTION] = None
 
+            containment = manager_for(self.hass, self._entry_id)
+            if containment:
+                device = containment.overlay(self.hass, self._entry_id, dict(device))
             _is_add: bool = not held_elsewhere
             if device[ATTR_TRACKER_ENTRY_ID] != self._entry_id:
                 for integration in integrations.values():
@@ -2473,6 +2559,13 @@ class LuciUpdater(DataUpdateCoordinator):
                             ATTR_TRACKER_UPDATER_ENTRY_ID: self._entry_id,
                         }
 
+                        if containment:
+                            containment.overlay(self.hass, self._entry_id, device)
+                            # The principal overlays a separate copy below. Mark
+                            # the AP's copy before its tracker platform sees it.
+                            if device.get(ATTR_TRACKER_UPDATER_ENTRY_ID) in containment.aliases.values():
+                                device[ATTR_TRACKER_IS_RESTORED] = True
+
                         integration[UPDATER].devices[mac] = device
 
                         self._moved_devices.append(mac)
@@ -2487,6 +2580,10 @@ class LuciUpdater(DataUpdateCoordinator):
                     ATTR_TRACKER_UPDATER_ENTRY_ID: self._entry_id,
                     ATTR_TRACKER_ENTRY_ID: self._entry_id,
                 }
+
+            containment = manager_for(self.hass, self._entry_id)
+            if containment:
+                device = containment.overlay(self.hass, self._entry_id, dict(device))
 
             # This runs in the first refresh, before the tracker platform is
             # set up: the signal goes unheard, and the platform adds the
@@ -2521,6 +2618,11 @@ class LuciUpdater(DataUpdateCoordinator):
             return
         is_new: bool = device[ATTR_TRACKER_MAC] not in self.devices
         _device: dict[str, Any] = self._build_device(device, integrations)
+        containment = manager_for(self.hass, self._entry_id)
+        if containment:
+            published_device = containment.overlay(self.hass, self._entry_id, dict(_device))
+        else:
+            published_device = _device
 
         # A completed parent census routes active clients to their current node.
         # A restore/previous move marker must not suppress a client that returned.
@@ -2537,7 +2639,7 @@ class LuciUpdater(DataUpdateCoordinator):
             if is_from_parent:
                 # El principal es la fuente autoritativa para clientes del leaf
                 self.devices[device[ATTR_TRACKER_MAC]] |= {
-                    key: value for key, value in _device.items()
+                    key: value for key, value in published_device.items()
                     if value is not None or key in (
                         ATTR_TRACKER_SIGNAL, "wifi_protocol", "link_tx_rate", "link_rx_rate", "signal_unit", "signal_source"
                     )
@@ -2566,11 +2668,14 @@ class LuciUpdater(DataUpdateCoordinator):
                         skip += (ATTR_TRACKER_INTERNET_BLOCKED,)
                 self.devices[mac] |= {
                     key: value
-                    for key, value in _device.items()
+                    for key, value in published_device.items()
                     if key not in skip and value is not None
                 }
         else:
-            self.devices[device[ATTR_TRACKER_MAC]] = _device
+            self.devices[device[ATTR_TRACKER_MAC]] = published_device
+
+        if containment:
+            containment.overlay(self.hass, self._entry_id, self.devices[device[ATTR_TRACKER_MAC]])
 
         # Reported again: the record is no longer only what a store held.
         self.devices[device[ATTR_TRACKER_MAC]].pop(ATTR_TRACKER_IS_RESTORED, None)
@@ -2812,11 +2917,8 @@ class LuciUpdater(DataUpdateCoordinator):
                    "signal_source": "wifi_connect_devices" if signal is not None else None}
         detail = device.get("_miwifi_details")
         if isinstance(detail, dict) and is_online:
-            try:
-                rssi = int(detail.get("signal"))
-            except (TypeError, ValueError, OverflowError):
-                rssi = None
-            if rssi is not None and -127 <= rssi < 0:
+            rssi = _detail_rssi(detail)
+            if rssi is not None:
                 signal = rssi
                 metrics["signal_unit"] = "dBm"
                 metrics["signal_source"] = "misystem/device_list"
@@ -2843,7 +2945,9 @@ class LuciUpdater(DataUpdateCoordinator):
             ATTR_TRACKER_MAC: device[ATTR_TRACKER_MAC],
             ATTR_TRACKER_ROUTER_MAC_ADDRESS: router_mac,
             ATTR_TRACKER_SIGNAL: signal,
-            ATTR_TRACKER_NAME: device.get("name", device[ATTR_TRACKER_MAC]),
+            ATTR_TRACKER_NAME: _client_name(
+                device[ATTR_TRACKER_MAC], device.get("name"), existing.get(ATTR_TRACKER_NAME)
+            ),
             ATTR_TRACKER_IP: ip_value,
             ATTR_TRACKER_CONNECTION: connection,
             ATTR_TRACKER_DOWN_SPEED: down_speed,
@@ -2868,6 +2972,33 @@ class LuciUpdater(DataUpdateCoordinator):
         }
 
 
+    def _recover_ap_tracker(self, mac, group) -> None:
+        """Replay a live principal row only to an existing, enabled AP tracker."""
+        from homeassistant.helpers import entity_registry as er
+        from .const import CONF_IS_TRACK_DEVICES
+        from .helper import get_config_value
+
+        domain = self.hass.data[DOMAIN]
+        uid = f"{DOMAIN}-{mac.lower()}"
+        row = self.devices.get(mac)
+        if (uid in domain.get("device_tracker_entities", {})
+                or uid in domain.get("device_tracker_creating", ())
+                or not row or not row.get("association_confirmed")
+                or row.get(ATTR_TRACKER_IS_RESTORED)):
+            return
+        host = row.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
+        node = domain.get(host, {}).get(UPDATER)
+        if (host not in group.aliases.values() or not node or node.new_device_callback is None
+                or manager_for(self.hass, host) is not group):
+            return
+        registry = er.async_get(self.hass)
+        eid = registry.async_get_entity_id("device_tracker", DOMAIN, uid)
+        entity = registry.async_get(eid) if eid else None
+        entry = self.hass.config_entries.async_get_entry(host)
+        if (entity and not entity.disabled and entity.config_entry_id == host
+                and entry and get_config_value(entry, CONF_IS_TRACK_DEVICES, True)):
+            async_dispatcher_send(self.hass, SIGNAL_NEW_DEVICE, row)
+
     def _mass_update_device(self, device: dict, integrations: dict) -> bool:
         """Mass update devices
 
@@ -2886,12 +3017,31 @@ class LuciUpdater(DataUpdateCoordinator):
                 continue
 
             _device: dict[str, Any] = self._build_device(device, integrations)
+            containment = manager_for(self.hass, self._entry_id)
+            target_id = integration[UPDATER]._entry_id
+            target_containment = manager_for(self.hass, target_id)
+            target_row = integration[UPDATER].devices[device[ATTR_TRACKER_MAC]]
+            # The source record may have a different name from the receiving node.
+            _device[ATTR_TRACKER_NAME] = _client_name(
+                device[ATTR_TRACKER_MAC], device.get("name"), target_row.get(ATTR_TRACKER_NAME)
+            )
+            if (target_containment and target_row.get('_independent_containment')
+                    and containment is not target_containment):
+                for attr in ('entry_id', 'updater_entry_id', 'router_mac', 'connection',
+                             'observed_router_mac', 'observed_entry_id',
+                             'association_confirmed', '_independent_containment'):
+                    _device.pop(attr, None)
+            if containment and target_containment is containment:
+                _device = containment.overlay(self.hass, self._entry_id, _device)
             if self.is_repeater and self.is_force_load:
                 for attr in REPEATER_SKIP_ATTRS:
                     if attr in _device:
                         del _device[attr]
 
             integration[UPDATER].devices[device[ATTR_TRACKER_MAC]] |= _device
+            if containment and target_containment is containment:
+                containment.overlay(self.hass, self._entry_id,
+                                    integration[UPDATER].devices[device[ATTR_TRACKER_MAC]])
             is_found = True
 
         return is_found
@@ -3170,6 +3320,9 @@ class LuciUpdater(DataUpdateCoordinator):
 
     async def async_purge_clients(self, macs: set[str]) -> None:
         """Forget purged clients in this node, including dormant stored copies."""
+        containment = manager_for(self.hass, self._entry_id)
+        if containment:
+            containment.purge(macs)
         for mac in list(self.devices):
             if mac.strip().upper() in macs:
                 self.devices.pop(mac, None)
@@ -3197,17 +3350,76 @@ class LuciUpdater(DataUpdateCoordinator):
 
         return devices
 
-    async def _async_save_devices(self) -> None:
-        """Async save devices to Store"""
+    def _valid_group_record(self, mac: str, device: dict, aliases: dict) -> bool:
+        """Check group membership and retention even before the AP starts."""
+        host = device.get(ATTR_TRACKER_ENTRY_ID)
+        if (not device.get("_independent_containment")
+                or device.get(ATTR_TRACKER_MAC) != mac
+                or device.get(ATTR_TRACKER_UPDATER_ENTRY_ID) != host
+                or (host != self._entry_id and host not in aliases.values())):
+            return False
+        try:
+            last = datetime.strptime(device.get(ATTR_TRACKER_LAST_ACTIVITY), "%Y-%m-%dT%H:%M:%S")
+            age = (_local_now() - last).days
+        except (TypeError, ValueError):
+            return False
+        if self._activity_days and age > self._activity_days:
+            return False
+        from .helper import get_config_value
 
-        if (
-            self._store is None
-            or (self.is_repeater and not self.is_force_load)
-            or len(self.devices) == 0
-        ):
+        source = device.get("_independent_store_source", self._entry_id)
+        for member in {host, source} - {self._entry_id}:
+            if member not in aliases.values():
+                return False
+            entry = self.hass.config_entries.async_get_entry(member)
+            limit = get_config_value(entry, CONF_ACTIVITY_DAYS, DEFAULT_ACTIVITY_DAYS)
+            if limit and age > limit:
+                return False
+        return True
+
+    async def _async_save_devices(self) -> None:
+        """Use the principal's existing store for independent AP observations."""
+        if self._store is None or (self.is_repeater and not self.is_force_load):
             return
 
-        await self._store.async_save(self.devices)
+        # Stop callbacks invalidate the live manager in either order. The
+        # configured group still checks consent, membership and Mesh vetoes.
+        aliases = configured_group(self.hass).get(self._entry_id)
+        if not aliases:
+            if self.devices:
+                await self._store.async_save(self.devices)
+            return
+
+        # Merge at shutdown without adding AP sightings to the live census.
+        # The shared cache can outlive a removed row, so never save from it.
+        snapshot = dict(self.devices)
+        for entry_id in sorted(aliases.values()):
+            ap = self.hass.data[DOMAIN].get(entry_id, {}).get(UPDATER)
+            if ap is None or ap.is_force_load:
+                continue
+            for mac, row in ap.devices.items():
+                if row.get(ATTR_TRACKER_IS_RESTORED) or not row.get("_independent_containment"):
+                    continue
+                candidate = dict(row, _independent_store_source=entry_id)
+                if not self._valid_group_record(mac, candidate, aliases):
+                    continue
+                previous = snapshot.get(mac)
+                if previous is not None and (
+                    not previous.get("_independent_containment")
+                    or (previous.get(ATTR_TRACKER_LAST_ACTIVITY) or "") >= row[ATTR_TRACKER_LAST_ACTIVITY]
+                ):
+                    continue
+                snapshot[mac] = candidate
+
+        for mac, row in list(snapshot.items()):
+            if not row.get("_independent_containment"):
+                continue
+            if (not self._valid_group_record(mac, row, aliases)
+                    or await get_purged_clients(self.hass).async_blocked(mac)):
+                del snapshot[mac]
+                continue
+            snapshot[mac] = dict(row, association_confirmed=False)
+        await self._store.async_save(snapshot)
 
     async def _async_prepare_topo(self) -> None:
         """Prepare topology graph information.
@@ -3402,6 +3614,7 @@ class LuciUpdater(DataUpdateCoordinator):
                     if mac_entity and mac_entity == mac_graph:
                         clean_attributes = {
                             "graph": dict(graph),
+                            **panel_attributes(self.data),
                             "code": entity.attributes.get("code", 0),
                             "icon": entity.attributes.get("icon", "mdi:network"),
                             "friendly_name": entity.attributes.get("friendly_name", "Topología MiWiFi"),

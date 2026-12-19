@@ -61,6 +61,7 @@ const leaves = ["rc06", "rc01", "rd08"].map((hardware, i) => ({
 }));
 const meshPage = await meshContext.renderMeshPage({states: {
   "sensor.miwifi_topology_main": {entity_id: "sensor.miwifi_topology_main", attributes: {graph: {is_main: true, leafs: leaves}}},
+  ...Object.fromEntries(leaves.slice(0, 2).map((leaf, i) => [`sensor.miwifi_topology_${i}`, {entity_id: `sensor.miwifi_topology_${i}`, attributes: {graph: {...leaf, mode: 3}, router_capabilities: {router_specific: true}}}])),
 }});
 const flatten = item => item?.strings ? item.strings.map((text, i) => text + flatten(item.values[i])).join("")
   : Array.isArray(item) ? item.map(flatten).join("") : typeof item === "string" ? item : "";

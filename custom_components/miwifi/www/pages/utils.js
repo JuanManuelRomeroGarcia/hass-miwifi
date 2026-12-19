@@ -20,6 +20,21 @@ export function renderToggle(hass, entity, label) {
   `;
 }
 
+// Translate known Wi-Fi select suffixes; retain other/custom labels.
+export function wifiSelectLabel(entity) {
+  const match = /_wifi_(2_4g?|2g|5g|5_0|5g_game|5_0_game)_(channel|signal_strength)(?:_\d+)?$/.exec(entity.entity_id || "");
+  if (!match) return entity.attributes.friendly_name;
+  const band = match[1].includes("game") ? "game" : match[1].startsWith("2") ? "24g" : "5g";
+  return `${localize(`wifi_title_${band}`)} · ${localize(match[2] === "channel" ? "wifi_channel" : "wifi_signal_strength")}`;
+}
+
+export function formatWifiEncryption(value) {
+  // CCMP is a cipher, not evidence of a particular WPA authentication mode.
+  if (value === "psk2") return "WPA2-PSK (psk2)";
+  if (value === "ccmp") return "AES-CCMP (ccmp)";
+  return value || "-";
+}
+
 export function renderSelects(hass, selects) {
   const unique = {};
   selects.forEach(s => {
@@ -32,17 +47,16 @@ export function renderSelects(hass, selects) {
     <div class="select-grid">
       ${Object.values(unique).map(entity => html`
         <div class="select-block">
-          <label>${entity.attributes.friendly_name}</label>
+          <label>${wifiSelectLabel(entity)}</label>
           <select
             .value=${entity.state}
-            ?disabled=${["unknown", "unavailable"].includes(entity.state)}
             @change=${(e) =>
-              !["unknown", "unavailable"].includes(entity.state) && hass.callService("select", "select_option", {
+              hass.callService("select", "select_option", {
                 entity_id: entity.entity_id,
                 option: e.target.value,
               })}
           >
-            ${(entity.attributes.options || []).map(opt => html`
+            ${entity.attributes.options.map(opt => html`
               <option value="${opt}" ?selected=${opt === entity.state}>${opt}</option>`)}
           </select>
         </div>

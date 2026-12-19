@@ -1,7 +1,7 @@
 # Experimental router API laboratory
 
 This branch is a continuing laboratory, not a stable release. Its stable base
-is MiWiFi 3.13.6; model support and firmware behaviour must be confirmed
+is stable `main` at `4164d709` (MiWiFi 3.13.10 plus the AP mode wording change); model support and firmware behaviour must be confirmed
 independently. It does not include other pending pull requests by default.
 
 ## Evidence already collected
@@ -20,20 +20,18 @@ independently. It does not include other pending pull requests by default.
 
 ## Experimental and not yet verified
 
-The model-specific diagnostics, unified Wi-Fi controls and IoT panel remain
-experimental and must not be assumed to apply to other models, roles or
-firmware. **IoT configuration writes are disabled**, including on RC01 1.1.56:
-only simulated saves have been tested. Read access remains scoped to the
-supported main RC01, and the write code remains guarded for future validation.
-Never enable that guard on another person's router without explicit permission
-and a reviewed recovery procedure.
+This synchronization keeps the integration, model-specific panels, and IoT
+read path exactly as in `main`. Do not assume compatibility outside verified
+models, roles or firmware. There is no IoT configuration write endpoint in
+this checkout. The old simulated write experiment remains available in branch
+history at `68c5c89`; it is not carried into the runtime.
 
 The standard Wi-Fi controls retain their existing behaviour. Community probes
 remain read-only and bounded; use the tools and firmware authentication only on
 a trusted network, and never publish passwords, raw captures or private router
 data. A successful probe does not establish that a write is safe.
 
-CI exercises Home Assistant 2026.10.0 and 2026.11.0, each with maintained and
+CI exercises Home Assistant 2026.11.0 and 2026.12.0, each with maintained and
 legacy regression suites. See [tests/README.md](tests/README.md) for setup and
 the test commands. This matrix does not change the integration's minimum Home
 Assistant version or prove physical compatibility with untested routers.
