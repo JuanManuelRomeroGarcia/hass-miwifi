@@ -46,6 +46,10 @@ from .const import (
     DEFAULT_AUTO_PURGE_EVERY_DAYS,
     CONF_AUTO_PURGE_AT, 
     DEFAULT_AUTO_PURGE_AT,
+    CONF_AUTO_PURGE_INACTIVE_DAYS,
+    DEFAULT_AUTO_PURGE_INACTIVE_DAYS,
+    CONF_AUTO_PURGE_ONLY_RANDOMIZED,
+    DEFAULT_AUTO_PURGE_ONLY_RANDOMIZED,
     PROTOCOL_OPTIONS,
     CONF_ENABLE_DEVICE_SENSORS,
     DEFAULT_ENABLE_DEVICE_SENSORS,
@@ -315,6 +319,8 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                 self.hass,
                 every_days=user_input.get(CONF_AUTO_PURGE_EVERY_DAYS),
                 at=user_input.get(CONF_AUTO_PURGE_AT),
+                inactive_days=user_input.get(CONF_AUTO_PURGE_INACTIVE_DAYS),
+                only_randomized=user_input.get(CONF_AUTO_PURGE_ONLY_RANDOMIZED),
             )
 
             # The log level and the purge schedule are read from their global
@@ -358,6 +364,15 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                     CONF_AUTO_PURGE_AT,
                     default=str(global_cfg.get("at", DEFAULT_AUTO_PURGE_AT)),
                 ): str,
+                vol.Optional(
+                    CONF_AUTO_PURGE_INACTIVE_DAYS,
+                    default=int(global_cfg.get("inactive_days", DEFAULT_AUTO_PURGE_INACTIVE_DAYS)),
+                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=3650)),
+                # The wider policy cannot be selected until its safety is
+                # validated. Existing paused configurations can opt back in
+                # to randomized-only cleanup without losing their settings.
+                **({vol.Optional(CONF_AUTO_PURGE_ONLY_RANDOMIZED, default=False): cv.boolean}
+                   if global_cfg.get("only_randomized", DEFAULT_AUTO_PURGE_ONLY_RANDOMIZED) is False else {}),
                 vol.Optional(
                     CONF_ENABLE_DEVICE_SENSORS,
                     default=get_mesh_device_sensors_enabled(self.hass),

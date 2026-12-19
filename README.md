@@ -255,6 +255,27 @@ each reservation belongs to its configured MAC address.
 Read the [DHCP guide](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/DHCP-reservations)
 ([español](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/DHCP-reservations-es)) for validation, refresh and lease behavior.
 
+## Scheduled inactive-device cleanup
+
+The global MiWiFi Mesh settings distinguish **how often the cleanup runs**
+(`Auto-purge every X days`, with 0 disabling it) from **how long clients must
+have been inactive** (`Minimum inactivity before scheduled purge`). Changing
+the schedule does not change the inactivity threshold.
+
+Scheduled cleanup is limited to **randomized/private MACs**. Selecting all MACs
+is temporarily unavailable pending validation of the shared purge service.
+An existing all-MAC setting is retained and scheduled cleanup remains paused;
+the form allows switching it back to randomized-only to resume. Skipped runs
+are recorded in the history and logged.
+Existing installations retain their previous effective inactivity threshold
+and randomized-only selection when upgrading.
+
+The scheduled service excludes missing activity dates, but synthetic dates,
+duplicate trackers and concurrent updates have known safety limitations under
+investigation, including for randomized MACs. Consider disabling scheduled
+cleanup until those checks are resolved. The manual service remains available;
+its preview is also subject to the known indirect-removal counting limitation.
+
 ## Automatic replacement of private MAC addresses
 
 Available from **v3.9.0**. Read the [project wiki guide](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Random-MAC-addresses) before enabling it. The guide covers aliases, deletion effects, troubleshooting and persistence.
