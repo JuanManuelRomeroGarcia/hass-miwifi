@@ -28,9 +28,10 @@
           "enable_panel": "Ativar painel de controle",
           "enable_device_sensors": "Criar sensores de dispositivo (clientes)",
           "enable_port_probe": "Ativar sondagem de portas (80/443) para URL de configuração do dispositivo",
-          "is_ap_mode": "Ponto de acesso / nó mesh (ignorar endpoints WAN e de gateway)"
+          "is_ap_mode": "Forçar modo de ponto de acesso (ignorar endpoints WAN e de gateway)"
         },
         "data_description": {
+          "is_ap_mode": "Em Mesh nativo, deixe esta opção desativada para usar a detecção automática.",
           "stay_online": "Mantém o cliente em casa por estes segundos após a última observação. Mínimo: intervalo de consulta + tempo limite. Comece com 60 s; uma rede mesh lenta pode precisar de mais. Valores maiores atrasam a detecção da saída.",
           "scan_interval": "Intervalo entre consultas programadas. As requisições acrescentam tempo. Intervalos menores aumentam a carga do roteador. Considere o nó mesh que informa mais lentamente.",
           "timeout": "Tempo de espera por requisição ao roteador. Algumas consultas usam limites menores. Não é a duração máxima de um ciclo completo nem o tempo de presença."
@@ -89,9 +90,10 @@
           "is_force_load": "Forçar carregamento de dispositivos em modo repetidor [PRO]",
           "enable_port_probe": "Ativar sondagem de portas (80/443) para URL de configuração do dispositivo",
           "protocol": "Protocolo",
-          "is_ap_mode": "Ponto de acesso / nó mesh (ignorar endpoints WAN e de gateway)"
+          "is_ap_mode": "Forçar modo de ponto de acesso (ignorar endpoints WAN e de gateway)"
         },
         "data_description": {
+          "is_ap_mode": "Em Mesh nativo, deixe esta opção desativada para usar a detecção automática.",
           "stay_online": "Mantém o cliente em casa por estes segundos após a última observação. Mínimo: intervalo de consulta + tempo limite. Comece com 60 s; uma rede mesh lenta pode precisar de mais. Valores maiores atrasam a detecção da saída.",
           "scan_interval": "Intervalo entre consultas programadas. As requisições acrescentam tempo. Intervalos menores aumentam a carga do roteador. Considere o nó mesh que informa mais lentamente.",
           "timeout": "Tempo de espera por requisição ao roteador. Algumas consultas usam limites menores. Não é a duração máxima de um ciclo completo nem o tempo de presença."
