@@ -2740,12 +2740,19 @@ class LuciUpdater(DataUpdateCoordinator):
             await self.hass.async_add_executor_job(_LOGGER.debug, "Found new device: %s", self.devices[device[ATTR_TRACKER_MAC]])
 
             if ATTR_TRACKER_FIRST_SEEN not in self.devices[device[ATTR_TRACKER_MAC]]:
-                self.hass.async_create_task(
-                    self._async_notify_new_device(
-                        device.get("name", device[ATTR_TRACKER_MAC]),
-                        device[ATTR_TRACKER_MAC],
-                    )
+                from homeassistant.helpers import entity_registry as er
+
+                mac_norm = str(device[ATTR_TRACKER_MAC]).strip().lower()
+                existing_entity = er.async_get(self.hass).async_get_entity_id(
+                    "device_tracker", DOMAIN, f"{DOMAIN}-{mac_norm}"
                 )
+                if not existing_entity:
+                    self.hass.async_create_task(
+                        self._async_notify_new_device(
+                            device.get("name", device[ATTR_TRACKER_MAC]),
+                            device[ATTR_TRACKER_MAC],
+                        )
+                    )
 
         elif action == DeviceAction.MOVE:
             await self.hass.async_add_executor_job(_LOGGER.debug, "Move device: %s", device[ATTR_TRACKER_MAC])
