@@ -11,6 +11,7 @@ from .notifier import MiWiFiNotifier
 from .miwifi_utils import parse_memory_to_mb
 from .ownership_containment import configured_group, manager_for
 from .cpe_ipv6 import is_cb0401v2
+from .cpe_radio import parse_mobile_radio_quality
 from collections import defaultdict
 
 from .unsupported import get_combined_unsupported
@@ -1286,6 +1287,10 @@ class LuciUpdater(DataUpdateCoordinator):
                 return None
 
         # --- 1) mobile_net_info (critical) ---
+        exact_cpe = is_cb0401v2(self)
+        if exact_cpe:
+            # Do not keep metrics from a previous poll during a failure or cooldown.
+            data.update(parse_mobile_radio_quality(None))
         if now >= getattr(self, "_cpe_mobile_next_try", now):
             try:
                 resp: dict = await asyncio.wait_for(
@@ -1293,8 +1298,9 @@ class LuciUpdater(DataUpdateCoordinator):
                 )
                 if isinstance(resp, dict):
                     data["mobile_net_info"] = resp
-                    if is_cb0401v2(self):
+                    if exact_cpe:
                         data["mobile_ipv6_query_ok"] = resp.get("code", 0) in (0, "0")
+                        data.update(parse_mobile_radio_quality(resp))
 
                     info = resp.get("info") if isinstance(resp.get("info"), dict) else {}
                     ipv4info = resp.get("ipv4info") if isinstance(resp.get("ipv4info"), dict) else {}
