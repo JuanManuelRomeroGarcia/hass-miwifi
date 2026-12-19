@@ -82,6 +82,7 @@ For additional setup details, see the [installation guide](https://github.com/Ju
   - [Guía en español](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Mesh-options-es)
 - [Fresh router API diagnostic export](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Router-API-diagnostics) (v3.12.0)
   - [Guía en español](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Router-API-diagnostics-es)
+  - Voluntary read-only router API compatibility laboratory: [scope and tools](EXPERIMENTAL_API.md).
 
 
 ## Supported routers
