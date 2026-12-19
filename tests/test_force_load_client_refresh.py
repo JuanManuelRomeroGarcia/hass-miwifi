@@ -15,6 +15,7 @@ router APIs.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -22,6 +23,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from homeassistant.const import CONF_IP_ADDRESS
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.miwifi.const import (
@@ -42,6 +44,7 @@ from custom_components.miwifi.const import (
     DOMAIN,
     UPDATER,
 )
+from custom_components.miwifi.device_tracker import MiWifiDeviceTracker, async_setup_entry
 from custom_components.miwifi.enum import Connection, Mode
 from custom_components.miwifi.exceptions import LuciConnectionError
 from custom_components.miwifi.updater import LuciUpdater
@@ -140,6 +143,97 @@ async def _poll(updater):
     updater._counters_reset_this_cycle = False
     await updater._async_prepare_devices(updater.data)
     await updater._async_prepare_device_list(updater.data)
+
+
+async def test_overlapping_mesh_censuses_do_not_move_a_stationary_tracker(
+    hass, nodes, freezer
+):
+    main = nodes(MAIN_IP, MAIN_MAC, Mode.DEFAULT)
+    leaf = nodes(LEAF_IP, LEAF_MAC, Mode.MESH_NODE)
+    main.data["topo_graph"] = {"graph": {"leafs": [{"ip": LEAF_IP}]}}
+    devices, entities = dr.async_get(hass), er.async_get(hass)
+    routers = {
+        node._entry_id: devices.async_get_or_create(
+            config_entry_id=node._entry_id,
+            connections={(dr.CONNECTION_NETWORK_MAC, node.data[ATTR_DEVICE_MAC_ADDRESS])},
+        )
+        for node in (main, leaf)
+    }
+
+    def report(node, parent=""):
+        _census(node, [_row(WIFI, ip="192.0.2.141", uptime=100, speed=10, parent=parent)])
+
+    report(main)
+    await _poll(main)
+    uid = f"{DOMAIN}-{WIFI.lower()}"
+    client = devices.async_get_or_create(
+        config_entry_id=main._entry_id,
+        identifiers={(DOMAIN, WIFI.lower())},
+        via_device_id=routers[main._entry_id].id,
+    )
+    entity = entities.async_get_or_create(
+        "device_tracker", DOMAIN, uid,
+        config_entry=hass.config_entries.async_get_entry(main._entry_id),
+        device_id=client.id,
+    )
+    tracker = MiWifiDeviceTracker(uid, entity.entity_id, main.devices[WIFI], main, stay_online=90)
+    tracker.hass = hass
+    tracker.async_write_ha_state = Mock()
+    hass.data[DOMAIN]["device_tracker_entities"] = {uid: tracker}
+
+    def assert_owner(node):
+        assert entities.async_get(entity.entity_id).config_entry_id == node._entry_id
+        assert entities.async_get(entity.entity_id).device_id == client.id
+        assert devices.async_get(client.id).via_device_id == routers[node._entry_id].id
+        assert tracker.coordinator is node
+        assert tracker.is_connected
+
+    _radio(leaf, {WIFI: 70})
+    registry_changes = []
+    hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, registry_changes.append)
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changes.append)
+    await hass.async_block_till_done()
+    registry_changes.clear()
+    for _ in range(2):
+        freezer.tick(timedelta(seconds=main._scan_interval))
+        report(leaf)
+        await _poll(leaf)
+        assert_owner(main)
+        tracker._handle_coordinator_update()
+        assert_owner(main)
+        report(main)
+        await _poll(main)
+        assert_owner(main)
+    add_entities = Mock()
+    await async_setup_entry(
+        hass, hass.config_entries.async_get_entry(leaf._entry_id), add_entities
+    )
+    add_entities.assert_not_called()
+    assert_owner(main)
+    await hass.async_block_till_done()
+    assert not [
+        event for event in registry_changes
+        if event.data.get("device_id") == client.id
+        or event.data.get("entity_id") == entity.entity_id
+    ]
+
+    # Explicit parent evidence must still move the same entity and device.
+    report(main, LEAF_MAC)
+    await _poll(main)
+    assert_owner(leaf)
+    report(main)
+    await _poll(main)
+    assert_owner(leaf)
+    report(main, MAIN_MAC)
+    await _poll(main)
+    assert_owner(main)
+
+    # Firmware without a parent field can still recover on a fresh observation
+    # after the old owner stops reporting the client.
+    freezer.tick(timedelta(seconds=main._scan_interval + main.timeout + 1))
+    report(leaf)
+    await _poll(leaf)
+    assert_owner(leaf)
 
 
 def _values(record, keys):
