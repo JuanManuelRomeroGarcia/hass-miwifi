@@ -7,7 +7,7 @@ import httpx
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.miwifi.const import DOMAIN, UPDATER
+from custom_components.miwifi.const import ATTR_TRACKER_IS_RESTORED, DOMAIN, UPDATER
 from custom_components.miwifi.enum import Connection, Mode, Model
 from custom_components.miwifi.exceptions import LuciConnectionError, LuciError, LuciRequestError
 from custom_components.miwifi.helper import map_signal_quality
@@ -79,6 +79,72 @@ async def test_main_forwards_metrics_to_leaf_without_importing_extra_clients(has
     assert leaf.devices[MAC]["signal"] == -43
     assert leaf.devices[MAC]["link_rx_rate"] == 2161
     assert leaf.devices[MAC]["router_mac"] == NODE
+
+
+@pytest.mark.parametrize("wifi_response_code", [0, 1])
+async def test_wifi_associations_fill_only_missing_clients(hass, wifi_response_code):
+    main = make_updater(hass)
+    main._is_first_update = False
+    main.add_device = LuciUpdater.add_device.__get__(main)
+    leaf = make_updater(hass, "192.0.2.2", NODE)
+    radio_only = "02:00:00:00:00:AB"
+    ip_on_leaf = "02:00:00:00:00:AC"
+    mesh_node = "02:00:00:00:00:AD"
+    leaf.devices[ip_on_leaf] = {"ip": "192.0.2.42"}
+    leaf.devices[radio_only] = {ATTR_TRACKER_IS_RESTORED: True}
+    main.luci = SimpleNamespace(
+        wifi_connect_devices=AsyncMock(return_value={
+            "code": wifi_response_code,
+            "list": [
+                {"mac": mac.lower(), "wifiIndex": 1, "signal": 82}
+                for mac in (MAC, radio_only, ip_on_leaf, mesh_node, "invalid")
+            ],
+        }),
+        macfilter_info=AsyncMock(return_value={}),
+    )
+    await main._async_prepare_devices(main.data)
+    rows = [ROW, {"mac": mesh_node, "isap": 1, "ip": []}]
+    integrations = {main.ip: {UPDATER: main}, leaf.ip: {UPDATER: leaf}}
+    await census(main, rows, {"devices": [DETAIL]}, integrations)
+
+    assert leaf.devices[ip_on_leaf]["ip"] == "192.0.2.42"
+    assert main.devices[MAC]["ip"] == "192.0.2.41"
+    assert main.devices[MAC]["up_speed"] == 12
+    if wifi_response_code != 0:
+        assert set(main.devices) == {MAC}
+        assert radio_only in leaf.devices
+        return
+
+    assert set(main.devices) == {MAC, radio_only}
+    assert radio_only not in leaf.devices
+    client = main.devices[radio_only]
+    assert client["signal"] == 82
+    assert client["connection"] == Connection.WIFI_2_4
+    assert client["ip"] is None
+    assert client["up_speed"] is None
+    assert client["down_speed"] is None
+
+    # When the next IP census reports the client, the same row gains real data.
+    address = {**ROW, "mac": radio_only}
+    await census(main, [ROW, address], {"devices": [DETAIL]}, integrations)
+    assert set(main.devices) == {MAC, radio_only}
+    assert main.devices[radio_only]["ip"] == "192.0.2.41"
+    assert main.devices[radio_only]["up_speed"] == 12
+
+    # A subsequent radio-only sighting revalidates a restored row.
+    main.devices[radio_only][ATTR_TRACKER_IS_RESTORED] = True
+    main.luci.wifi_connect_devices = AsyncMock(return_value={
+        "code": 0, "list": [{"mac": radio_only, "wifiIndex": 2, "signal": 75}],
+    })
+    main.luci.macfilter_info = AsyncMock(return_value={})
+    await main._async_prepare_devices(main.data)
+    await census(main, [ROW], {"devices": [DETAIL]}, integrations)
+    client = main.devices[radio_only]
+    assert ATTR_TRACKER_IS_RESTORED not in client
+    assert client["signal"] == 75
+    assert client["connection"] == Connection.WIFI_5_0
+    assert client["ip"] == "192.0.2.41"
+    assert client["up_speed"] == 12
 
 
 @pytest.mark.parametrize("payload", [

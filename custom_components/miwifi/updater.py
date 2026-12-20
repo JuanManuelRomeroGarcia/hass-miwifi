@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import aiohttp
 import contextlib
+import re
 from .logger import _LOGGER
 from .notifier import MiWiFiNotifier
 from .miwifi_utils import parse_memory_to_mb
@@ -167,6 +168,12 @@ NEW_STATUS_MAP: Final = {
     "5g": ATTR_SENSOR_DEVICES_5_0,
     "game": ATTR_SENSOR_DEVICES_5_0_GAME,
     "iot": ATTR_SENSOR_DEVICES_IOT,
+}
+
+ASSOCIATION_CONNECTIONS: Final = {
+    "1": Connection.WIFI_2_4,
+    "2": Connection.WIFI_5_0,
+    "3": Connection.WIFI_5_0_GAME,
 }
 
 def _find_leaf(graph: dict, ip: str) -> dict | None:
@@ -580,6 +587,7 @@ class LuciUpdater(DataUpdateCoordinator):
             self._unsupported = await get_combined_unsupported(self.hass)
 
             self._fresh_radio = {}
+            self._fresh_wifi_associations = {}
             for method in PREPARE_METHODS:
                 if not self._is_only_login or method == "init":
                     # Routers with dedicated IoT WiFi (e.g. RC01 / RC06):
@@ -1946,12 +1954,17 @@ class LuciUpdater(DataUpdateCoordinator):
         if self.is_repeater and self.is_force_load:
             nodes, _ = _known_mesh_nodes(self.hass)
         signals: dict[str, int | None] = {}
+        associations: dict[str, Connection | None] = {}
+        radio_succeeded = response.get("code", 0) == 0
         for device in response.get("list") or ():
             mac = device.get(ATTR_TRACKER_MAC) if isinstance(device, dict) else None
             if isinstance(mac, str) and mac.strip() and mac.strip().upper() not in nodes:
-                signals[mac.strip().upper()] = device.get("signal")
+                mac = mac.strip().upper()
+                signals[mac] = device.get("signal")
+                associations[mac] = ASSOCIATION_CONNECTIONS.get(str(device.get("wifiIndex")))
         self._signals = signals
-        self._fresh_radio = signals if response.get("code", 0) == 0 else {}
+        self._fresh_radio = signals if radio_succeeded else {}
+        self._fresh_wifi_associations = associations if radio_succeeded else {}
         if radio_manager and radio_ticket:
             radio_manager.publish_ap_radio(self, radio_ticket, self._fresh_radio)
 
@@ -2063,7 +2076,7 @@ class LuciUpdater(DataUpdateCoordinator):
                     self._forget_mesh_node(mac, integrations)
                     continue
 
-                if mac in self.devices:
+                if radio_succeeded and mac in self.devices:
                     self.devices[mac][ATTR_TRACKER_LAST_ACTIVITY] = (
                         _local_now().isoformat()
                     )
@@ -2146,6 +2159,7 @@ class LuciUpdater(DataUpdateCoordinator):
         containment = manager_for(self.hass, self._entry_id)
         ticket = containment.begin(self) if containment else None
         radio, self._fresh_radio = getattr(self, "_fresh_radio", {}), {}
+        associations, self._fresh_wifi_associations = getattr(self, "_fresh_wifi_associations", {}), {}
         try:
             response: dict = await self.luci.device_list()
         except LuciError as _e:
@@ -2448,6 +2462,42 @@ class LuciUpdater(DataUpdateCoordinator):
             updaters = [row[UPDATER] for row in integrations.values() if row.get(UPDATER)]
             if self not in updaters:
                 updaters.append(self)
+            associated_clients = {
+                mac: connection
+                for mac, connection in associations.items()
+                if mac not in node_macs and mac not in reported_nodes
+                and re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", mac)
+            }
+            # Restore saved clients first. On subsequent polls, radio association
+            # can fill in missing clients without overwriting an IP-backed row.
+            if associated_clients and not self._is_first_update and not self.is_repeater:
+                known_macs = {
+                    mac.strip().upper()
+                    for row in replacement_clients
+                    if isinstance(mac := row.get(ATTR_TRACKER_MAC), str)
+                }
+                for updater in updaters:
+                    if updater is not self:
+                        known_macs.update(
+                            mac for mac, row in updater.devices.items()
+                            if not row.get(ATTR_TRACKER_IS_RESTORED)
+                        )
+
+                for mac, connection in associated_clients.items():
+                    if mac in known_macs:
+                        continue
+                    await self.add_device({
+                        ATTR_TRACKER_MAC: mac,
+                        ATTR_TRACKER_ENTRY_ID: self._entry_id,
+                        ATTR_TRACKER_UPDATER_ENTRY_ID: self._entry_id,
+                        "online": 1,
+                        "_wifi_association_only": True,
+                        "_miwifi_connection": connection,
+                    })
+
+            # A radio sighting vetoes retirement of this MAC. It is not a
+            # named IP report that can trigger replacement of another MAC.
+            replacement_clients.extend({ATTR_TRACKER_MAC: mac} for mac in associated_clients)
             retired = await get_mac_replacement(self.hass).async_candidates(self.ip, replacement_clients, updaters)
             await async_retire_macs(self.hass, retired, updaters)
 
@@ -2671,6 +2721,13 @@ class LuciUpdater(DataUpdateCoordinator):
                     for key, value in published_device.items()
                     if key not in skip and value is not None
                 }
+        elif device.get("_wifi_association_only") and not is_new:
+            row = self.devices[device[ATTR_TRACKER_MAC]]
+            # A radio sighting confirms presence without supplying IP or traffic data.
+            for key in (ATTR_TRACKER_LAST_ACTIVITY, ATTR_TRACKER_SIGNAL, "signal_unit", "signal_source"):
+                row[key] = published_device[key]
+            if published_device[ATTR_TRACKER_CONNECTION] is not None:
+                row[ATTR_TRACKER_CONNECTION] = published_device[ATTR_TRACKER_CONNECTION]
         else:
             self.devices[device[ATTR_TRACKER_MAC]] = published_device
 
@@ -2750,7 +2807,7 @@ class LuciUpdater(DataUpdateCoordinator):
         elif action == DeviceAction.MOVE:
             await self.hass.async_add_executor_job(_LOGGER.debug, "Move device: %s", device[ATTR_TRACKER_MAC])
 
-        if device[ATTR_TRACKER_MAC] in self._moved_devices:
+        if device.get("_wifi_association_only") or device[ATTR_TRACKER_MAC] in self._moved_devices:
             return
 
         # Keep legacy behavior for older routers.
