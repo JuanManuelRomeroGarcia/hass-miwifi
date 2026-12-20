@@ -1,3 +1,4 @@
+import { deviceCounts } from "./device-counts.js?v=__MIWIFI_VERSION__";
 import "../components/miwifi-status-data.js?v=__MIWIFI_VERSION__";
 import "../components/miwifi-router-specific.js?v=__MIWIFI_VERSION__";
 import { html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
@@ -37,7 +38,6 @@ const SENSOR_SUFFIXES = {
   wan_ip: "wan_ip_address",
   wan_type: "wan_type",
   mode: "mode",
-  devices: "devices",
   devices_lan: "devices_lan",
   devices_2g: "devices_2_4g",
   devices_5g: "devices_5g",
@@ -186,12 +186,14 @@ export async function renderStatus(hass) {
     meshNodes.push({
       ...g,
       _ip: ip,
+      _topologyId: s.entity_id,
       _macNorm: normalizeMacForEntity(g.mac), // solo para leer sensores
     });
   }
 
-  const readDeviceCounts = (macNorm) => {
-    const total = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices);
+  const counts = await deviceCounts(hass);
+  const readDeviceCounts = (macNorm, topologyId) => {
+    const total = counts.get(topologyId) ?? "unavailable";
     const lan = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_lan);
     const g24 = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_2g);
     const g5 = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_5g);
@@ -222,11 +224,11 @@ export async function renderStatus(hass) {
   const sections = [
     { title: localize("section_system"), items: systemItems },
     { title: localize("section_internet"), items: internetItems },
-    { title: localize("section_devices"), items: countItems(readDeviceCounts(mac)) },
+    { title: localize("section_devices"), items: countItems(readDeviceCounts(mac, topoSensor.entity_id)) },
     { title: localize("section_mesh_devices"), items: [], message: meshNodes.length ? "" : localize("mesh_no_nodes") },
     ...meshNodes.map(node => ({
       title: `🧩 ${node.name || node.locale || node.mac}`,
-      items: countItems(readDeviceCounts(node._macNorm)),
+      items: countItems(readDeviceCounts(node._macNorm, node._topologyId)),
     })),
   ];
   return html`<miwifi-status-data .sections=${sections}></miwifi-status-data>
