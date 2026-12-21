@@ -1,4 +1,4 @@
-import { deviceCounts } from "./device-counts.js?v=__MIWIFI_VERSION__";
+import { deviceCountDetails } from "./device-counts.js?v=__MIWIFI_VERSION__";
 import "../components/miwifi-status-data.js?v=__MIWIFI_VERSION__";
 import "../components/miwifi-router-specific.js?v=__MIWIFI_VERSION__";
 import { html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
@@ -38,12 +38,6 @@ const SENSOR_SUFFIXES = {
   wan_ip: "wan_ip_address",
   wan_type: "wan_type",
   mode: "mode",
-  devices_lan: "devices_lan",
-  devices_2g: "devices_2_4g",
-  devices_5g: "devices_5g",
-  devices_guest: "devices_guest",
-  devices_5g_game: "devices_5g_game",
-  devices_iot: "devices_iot",
 };
 
 export function showRouterSelectionDialog(hass) {
@@ -187,48 +181,29 @@ export async function renderStatus(hass) {
       ...g,
       _ip: ip,
       _topologyId: s.entity_id,
-      _macNorm: normalizeMacForEntity(g.mac), // solo para leer sensores
     });
   }
 
-  const counts = await deviceCounts(hass);
-  const readDeviceCounts = (macNorm, topologyId) => {
-    const total = counts.get(topologyId) ?? "unavailable";
-    const lan = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_lan);
-    const g24 = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_2g);
-    const g5 = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_5g);
-    const guest = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_guest);
-    const gaming = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_5g_game);
-    const iot = getSensorValueForMac(macNorm, SENSOR_SUFFIXES.devices_iot);
-
-    return {
-      total,
-      lan,
-      g24,
-      g5,
-      guest,
-      gaming,
-      iot,
-    };
-  };
+  const counts = await deviceCountDetails(hass);
+  const readDeviceCounts = topologyId => counts.get(topologyId) ?? {};
 
   const countItems = counts => [
-    { label: localize("label_devices_total"), value: counts.total },
-    { label: localize("label_devices_lan"), value: counts.lan },
-    { label: localize("label_devices_2g"), value: counts.g24 },
-    { label: localize("label_devices_5g"), value: counts.g5 },
-    { label: localize("label_devices_5g_game"), value: counts.gaming },
-    { label: localize("label_devices_iot"), value: counts.iot },
-    { label: localize("label_devices_guest"), value: counts.guest },
+    { label: localize("label_devices_total"), value: counts.total ?? "unavailable" },
+    { label: localize("label_devices_lan"), value: counts.lan ?? "unavailable" },
+    { label: localize("label_devices_2g"), value: counts.g24 ?? "unavailable" },
+    { label: localize("label_devices_5g"), value: counts.g5 ?? "unavailable" },
+    { label: localize("label_devices_5g_game"), value: counts.gaming ?? "unavailable" },
+    { label: localize("label_devices_iot"), value: counts.iot ?? "unavailable" },
+    { label: localize("label_devices_guest"), value: counts.guest ?? "unavailable" },
   ];
   const sections = [
     { title: localize("section_system"), items: systemItems },
     { title: localize("section_internet"), items: internetItems },
-    { title: localize("section_devices"), items: countItems(readDeviceCounts(mac, topoSensor.entity_id)) },
+    { title: localize("section_devices"), items: countItems(readDeviceCounts(topoSensor.entity_id)) },
     { title: localize("section_mesh_devices"), items: [], message: meshNodes.length ? "" : localize("mesh_no_nodes") },
     ...meshNodes.map(node => ({
       title: `🧩 ${node.name || node.locale || node.mac}`,
-      items: countItems(readDeviceCounts(node._macNorm, node._topologyId)),
+      items: countItems(readDeviceCounts(node._topologyId)),
     })),
   ];
   return html`<miwifi-status-data .sections=${sections}></miwifi-status-data>

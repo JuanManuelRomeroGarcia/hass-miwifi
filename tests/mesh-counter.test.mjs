@@ -48,9 +48,23 @@ for (const [name,id,state,expected] of [
     add("sensor.miwifi_topology_"+g.mac,g.ip,"_topology_graph","ok",g));
   add("sensor.miwifi_aa_devices","1","-devices","9");
   add(name==="foreign ID"?"sensor.miwifi_bb_devices":"sensor.miwifi_cc_devices","3","-devices","7");
-  add("sensor.band","2","-devices_lan","8");
+  add("sensor.main_lan","1","-devices_lan","2");
+  add("sensor.node_lan_renamed","2","-devices_lan","0");
+  add("sensor.node_24_renamed","2","-devices_2_4","16");
+  add("sensor.node_5_renamed","2","-devices_5_0","3");
+  add("sensor.node_iot_renamed","2","-devices_iot","0");
+  add("sensor.node_guest_renamed","2","-devices_guest","0");
+  // A sensor with the old guessed ID can belong to another router.
+  add("sensor.miwifi_bb_devices_5g","3","-devices_5_0","99");
+  add("sensor.other_lan","3","-devices_lan","unknown");
+  add("sensor.other_gaming","3","-devices_5_0_game","unavailable");
+  add("sensor.other_iot","3","-devices_iot","invalid");
+  add("sensor.other_guest","3","-devices_guest","7");
+  add("sensor.other_guest_duplicate","3","-devices_guest","8");
   if (id) add(id,"2","-devices",state);
+  let registryCalls = 0;
   const hass = {states,entities:{},callWS:async ({type})=>{
+    registryCalls++;
     assert.equal(type,"config/entity_registry/list");
     return registry;
   }};
@@ -62,4 +76,12 @@ for (const [name,id,state,expected] of [
     totals: status.values[0].slice(4).map(s=>s.items[0].value),
     badges: badges(component.render())
   }, {totals:[expected??"unavailable","7"], badges:["9",expected??"—","7"]});
+  const section = index => status.values[0][index].items.map(item => item.value);
+  const unavailable = "unavailable";
+  assert.deepEqual(section(4), [expected??unavailable,"0","16","3",unavailable,"0","0"]);
+  assert.deepEqual(section(2), ["9","2",unavailable,unavailable,unavailable,unavailable,unavailable]);
+  assert.deepEqual(section(5), ["7",unavailable,unavailable,"99",unavailable,unavailable,unavailable]);
+  states["sensor.node_24_renamed"].state = "15";
+  assert.equal((await renderStatus(hass)).values[0][4].items[2].value,"15");
+  assert.equal(registryCalls,1);
 });
