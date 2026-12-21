@@ -55,8 +55,10 @@ export async function deviceCountDetails(hass) {
   for (const [topology, entities] of links) {
     const fields = {};
     for (const [field, id] of entities) {
-      const value = id && hass.states[id]?.state;
-      if (/^\d+$/.test(value)) fields[field] = value;
+      const state = id && hass.states[id];
+      if (!state) continue;
+      const value = state.state;
+      fields[field] = /^\d+$/.test(value) ? value : null;
     }
     counts.set(topology, fields);
   }
@@ -66,7 +68,7 @@ export async function deviceCountDetails(hass) {
 export async function deviceCounts(hass) {
   const totals = new Map();
   for (const [topology, counts] of await deviceCountDetails(hass)) {
-    if (counts.total !== undefined) totals.set(topology, counts.total);
+    if (counts.total != null) totals.set(topology, counts.total);
   }
   return totals;
 }

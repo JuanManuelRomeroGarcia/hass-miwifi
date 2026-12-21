@@ -187,23 +187,25 @@ export async function renderStatus(hass) {
   const counts = await deviceCountDetails(hass);
   const readDeviceCounts = topologyId => counts.get(topologyId) ?? {};
 
-  const countItems = counts => [
+  const countItems = (counts, iotSupported) => [
     { label: localize("label_devices_total"), value: counts.total ?? "unavailable" },
     { label: localize("label_devices_lan"), value: counts.lan ?? "unavailable" },
     { label: localize("label_devices_2g"), value: counts.g24 ?? "unavailable" },
     { label: localize("label_devices_5g"), value: counts.g5 ?? "unavailable" },
-    { label: localize("label_devices_5g_game"), value: counts.gaming ?? "unavailable" },
-    { label: localize("label_devices_iot"), value: counts.iot ?? "unavailable" },
+    ...(Object.hasOwn(counts, "gaming")
+      ? [{ label: localize("label_devices_5g_game"), value: counts.gaming ?? "unavailable" }] : []),
+    ...(iotSupported === true && Object.hasOwn(counts, "iot")
+      ? [{ label: localize("label_devices_iot"), value: counts.iot ?? "unavailable" }] : []),
     { label: localize("label_devices_guest"), value: counts.guest ?? "unavailable" },
   ];
   const sections = [
     { title: localize("section_system"), items: systemItems },
     { title: localize("section_internet"), items: internetItems },
-    { title: localize("section_devices"), items: countItems(readDeviceCounts(topoSensor.entity_id)) },
+    { title: localize("section_devices"), items: countItems(readDeviceCounts(topoSensor.entity_id), topoSensor.attributes?.dedicated_iot_wifi) },
     { title: localize("section_mesh_devices"), items: [], message: meshNodes.length ? "" : localize("mesh_no_nodes") },
     ...meshNodes.map(node => ({
       title: `🧩 ${node.name || node.locale || node.mac}`,
-      items: countItems(readDeviceCounts(node._topologyId)),
+      items: countItems(readDeviceCounts(node._topologyId), hass.states[node._topologyId]?.attributes?.dedicated_iot_wifi),
     })),
   ];
   return html`<miwifi-status-data .sections=${sections}></miwifi-status-data>

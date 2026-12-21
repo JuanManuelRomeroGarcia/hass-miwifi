@@ -40,7 +40,7 @@ for (const [name,id,state,expected] of [
 ]) test(name, async () => {
   const states = {}, registry = [];
   function add(entity_id, config_entry_id, key, state, graph) {
-    states[entity_id] = {entity_id,state,attributes:{graph}};
+    states[entity_id] = {entity_id,state,attributes:{graph, ...(graph ? {dedicated_iot_wifi: graph.ip !== "3"} : {})}};
     registry.push({entity_id,config_entry_id,platform:"miwifi",unique_id:config_entry_id+key});
   }
   const leafs = [{ip:"2",mac:"bb"}, {ip:"3",mac:"cc"}];
@@ -52,13 +52,20 @@ for (const [name,id,state,expected] of [
   add("sensor.node_lan_renamed","2","-devices_lan","0");
   add("sensor.node_24_renamed","2","-devices_2_4","16");
   add("sensor.node_5_renamed","2","-devices_5_0","3");
-  add("sensor.node_iot_renamed","2","-devices_iot","0");
+  const iot = name === "unknown" ? "unavailable" : "0";
+  add("sensor.node_iot_renamed","2","-devices_iot",iot);
   add("sensor.node_guest_renamed","2","-devices_guest","0");
   // A sensor with the old guessed ID can belong to another router.
   add("sensor.miwifi_bb_devices_5g","3","-devices_5_0","99");
   add("sensor.other_lan","3","-devices_lan","unknown");
   add("sensor.other_gaming","3","-devices_5_0_game","unavailable");
-  add("sensor.other_iot","3","-devices_iot","invalid");
+  add("sensor.other_iot","3","-devices_iot","0");
+  if (name === "zero") add("sensor.node_gaming","2","-devices_5_0_game","0");
+  else {
+    add("sensor.node_gaming","2","-devices_5_0_game","0");
+    // A stale/disabled registry row is not a device state.
+    delete states["sensor.node_gaming"];
+  }
   add("sensor.other_guest","3","-devices_guest","7");
   add("sensor.other_guest_duplicate","3","-devices_guest","8");
   if (id) add(id,"2","-devices",state);
@@ -78,9 +85,14 @@ for (const [name,id,state,expected] of [
   }, {totals:[expected??"unavailable","7"], badges:["9",expected??"—","7"]});
   const section = index => status.values[0][index].items.map(item => item.value);
   const unavailable = "unavailable";
-  assert.deepEqual(section(4), [expected??unavailable,"0","16","3",unavailable,"0","0"]);
-  assert.deepEqual(section(2), ["9","2",unavailable,unavailable,unavailable,unavailable,unavailable]);
-  assert.deepEqual(section(5), ["7",unavailable,unavailable,"99",unavailable,unavailable,unavailable]);
+  assert.deepEqual(section(4), [expected??unavailable,"0","16","3",...(name==="zero"?["0"]:[]),iot,"0"]);
+  assert.deepEqual(section(2), ["9","2",unavailable,unavailable,unavailable]);
+  assert.deepEqual(section(5), ["7",unavailable,unavailable,"99",unavailable,unavailable]);
+  const labels = index => status.values[0][index].items.map(item => item.label);
+  assert.equal(labels(4).includes("label_devices_5g_game"), name==="zero");
+  assert.ok(labels(4).includes("label_devices_iot"));
+  assert.ok(labels(5).includes("label_devices_5g_game"));
+  assert.ok(!labels(5).includes("label_devices_iot"));
   states["sensor.node_24_renamed"].state = "15";
   assert.equal((await renderStatus(hass)).values[0][4].items[2].value,"15");
   assert.equal(registryCalls,1);

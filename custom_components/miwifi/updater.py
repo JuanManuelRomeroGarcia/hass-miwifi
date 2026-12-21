@@ -136,7 +136,7 @@ from .redaction import (
 )
 from .purged_clients import _confirmed_online, get_purged_clients
 from .mac_replacement import get_mac_replacement, async_retire_macs
-from .router_capabilities import panel_attributes
+from .router_capabilities import has_dedicated_iot_wifi, panel_attributes
 
 PREPARE_METHODS: Final = (
     "init",
@@ -774,23 +774,7 @@ class LuciUpdater(DataUpdateCoordinator):
         return self.data.get(ATTR_SWITCH_WIFI_5_0_GAME, None) is not None
 
     def _has_dedicated_iot_wifi(self) -> bool:
-        """Return True for firmwares with dedicated IoT WiFi."""
-        features = self.data.get("features", {})
-        wifi_features = features.get("wifi", {}) if isinstance(features, dict) else {}
-
-        if isinstance(wifi_features, dict) and str(wifi_features.get("iot_dev", "0")) == "1":
-            return True
-
-        model_enum = self.data.get(ATTR_MODEL)
-        model_str = str(self.data.get(ATTR_DEVICE_MODEL) or "").strip().lower()
-
-        return (
-            model_enum in (Model.RC01, Model.RC06)
-            or "rc01" in model_str
-            or "rc06" in model_str
-            or "be10000" in model_str
-            or "be7000" in model_str
-        )
+        return has_dedicated_iot_wifi(self.data)
 
     def _resolve_connection(self, device: dict) -> Connection | None:
         """Resolve connection type safely.
