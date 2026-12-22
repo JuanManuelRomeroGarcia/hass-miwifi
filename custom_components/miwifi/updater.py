@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import aiohttp
 import contextlib
+import re
 from .logger import _LOGGER
 from .notifier import MiWiFiNotifier
 from .miwifi_utils import parse_memory_to_mb
@@ -16,6 +17,7 @@ from collections import defaultdict
 from .unsupported import get_combined_unsupported
 from datetime import datetime, timedelta
 from functools import cached_property
+from pathlib import Path
 from typing import Any, Final, Optional
 from time import monotonic
 
@@ -168,6 +170,50 @@ NEW_STATUS_MAP: Final = {
     "game": ATTR_SENSOR_DEVICES_5_0_GAME,
     "iot": ATTR_SENSOR_DEVICES_IOT,
 }
+
+ASSOCIATION_CONNECTIONS: Final = {
+    "1": Connection.WIFI_2_4,
+    "2": Connection.WIFI_5_0,
+    "3": Connection.WIFI_5_0_GAME,
+}
+
+def _read_local_arp_ips(router_ip: str, macs: set[str]) -> dict[str, str]:
+    """Return unambiguous IPv4 neighbors on the router's local interface."""
+    try:
+        rows = Path("/proc/net/arp").read_text(
+            encoding="utf-8", errors="surrogateescape"
+        ).splitlines()[1:]
+    except OSError:
+        return {}
+
+    router_interfaces: set[str] = set()
+    candidates: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in rows:
+        fields = row.split()
+        if len(fields) != 6:
+            continue
+        ip, _, flags, mac, _, interface = fields
+        try:
+            flags = int(flags, 16)
+        except ValueError:
+            continue
+        # ATF_COM means the MAC is known. Exclude published (proxy ARP) entries.
+        if not flags & 0x02 or flags & 0x08:
+            continue
+        if ip == router_ip:
+            router_interfaces.add(interface)
+        elif (mac := mac.upper()) in macs:
+            candidates[interface, mac].add(ip)
+
+    if len(router_interfaces) != 1:
+        return {}
+    interface = router_interfaces.pop()
+    return {
+        mac: next(iter(addresses))
+        for (device, mac), addresses in candidates.items()
+        if device == interface and len(addresses) == 1
+    }
+
 
 def _find_leaf(graph: dict, ip: str) -> dict | None:
     """Find a node entry in a topology graph, including nested leaves."""
@@ -580,6 +626,7 @@ class LuciUpdater(DataUpdateCoordinator):
             self._unsupported = await get_combined_unsupported(self.hass)
 
             self._fresh_radio = {}
+            self._fresh_wifi_associations = {}
             for method in PREPARE_METHODS:
                 if not self._is_only_login or method == "init":
                     # Routers with dedicated IoT WiFi (e.g. RC01 / RC06):
@@ -1930,12 +1977,17 @@ class LuciUpdater(DataUpdateCoordinator):
         if self.is_repeater and self.is_force_load:
             nodes, _ = _known_mesh_nodes(self.hass)
         signals: dict[str, int | None] = {}
+        associations: dict[str, Connection | None] = {}
+        radio_succeeded = response.get("code", 0) == 0
         for device in response.get("list") or ():
             mac = device.get(ATTR_TRACKER_MAC) if isinstance(device, dict) else None
             if isinstance(mac, str) and mac.strip() and mac.strip().upper() not in nodes:
-                signals[mac.strip().upper()] = device.get("signal")
+                mac = mac.strip().upper()
+                signals[mac] = device.get("signal")
+                associations[mac] = ASSOCIATION_CONNECTIONS.get(str(device.get("wifiIndex")))
         self._signals = signals
-        self._fresh_radio = signals if response.get("code", 0) == 0 else {}
+        self._fresh_radio = signals if radio_succeeded else {}
+        self._fresh_wifi_associations = associations if radio_succeeded else {}
         if radio_manager and radio_ticket:
             radio_manager.publish_ap_radio(self, radio_ticket, self._fresh_radio)
 
@@ -2047,7 +2099,7 @@ class LuciUpdater(DataUpdateCoordinator):
                     self._forget_mesh_node(mac, integrations)
                     continue
 
-                if mac in self.devices:
+                if radio_succeeded and mac in self.devices:
                     self.devices[mac][ATTR_TRACKER_LAST_ACTIVITY] = (
                         _local_now().isoformat()
                     )
@@ -2130,6 +2182,7 @@ class LuciUpdater(DataUpdateCoordinator):
         containment = manager_for(self.hass, self._entry_id)
         ticket = containment.begin(self) if containment else None
         radio, self._fresh_radio = getattr(self, "_fresh_radio", {}), {}
+        associations, self._fresh_wifi_associations = getattr(self, "_fresh_wifi_associations", {}), {}
         try:
             response: dict = await self.luci.device_list()
         except LuciError as _e:
@@ -2179,6 +2232,14 @@ class LuciUpdater(DataUpdateCoordinator):
 
         # Capture the complete list before routing mutates individual records.
         replacement_clients = [dict(row) for row in response.get("list", []) if isinstance(row, dict)]
+        active_ips = {
+            address["ip"]
+            for row in replacement_clients if isinstance(row.get("ip"), list)
+            for address in row["ip"]
+            if isinstance(address, dict)
+            and address.get("active") in (1, "1")
+            and isinstance(address.get("ip"), str)
+        }
 
         # Register both the entry MAC and the backhaul MAC used in `parent`.
         ap_macs = _ap_macs_by_ip(response)
@@ -2432,6 +2493,53 @@ class LuciUpdater(DataUpdateCoordinator):
             updaters = [row[UPDATER] for row in integrations.values() if row.get(UPDATER)]
             if self not in updaters:
                 updaters.append(self)
+            associated_clients = {
+                mac: connection
+                for mac, connection in associations.items()
+                if mac not in node_macs and mac not in reported_nodes
+                and re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", mac)
+            }
+            # Restore saved clients first. On subsequent polls, radio association
+            # can fill in missing clients without overwriting an IP-backed row.
+            if associated_clients and not self._is_first_update and not self.is_repeater:
+                known_macs = {
+                    mac.strip().upper()
+                    for row in replacement_clients
+                    if isinstance(mac := row.get(ATTR_TRACKER_MAC), str)
+                }
+                for updater in updaters:
+                    if updater is not self:
+                        known_macs.update(
+                            mac for mac, row in updater.devices.items()
+                            if not row.get(ATTR_TRACKER_IS_RESTORED)
+                        )
+
+                missing_macs = associated_clients.keys() - known_macs
+                arp_ips = (
+                    await self.hass.async_add_executor_job(
+                        _read_local_arp_ips, self.ip, missing_macs
+                    )
+                    if missing_macs else {}
+                )
+                for mac, connection in associated_clients.items():
+                    if mac in known_macs:
+                        continue
+                    arp_ip = arp_ips.get(mac)
+                    if arp_ip in node_ips or arp_ip in active_ips:
+                        arp_ip = None
+                    await self.add_device({
+                        ATTR_TRACKER_MAC: mac,
+                        ATTR_TRACKER_ENTRY_ID: self._entry_id,
+                        ATTR_TRACKER_UPDATER_ENTRY_ID: self._entry_id,
+                        "online": 1,
+                        "_wifi_association_only": True,
+                        "_miwifi_connection": connection,
+                        "_arp_ip": arp_ip,
+                    })
+
+            # A radio sighting vetoes retirement of this MAC. It is not a
+            # named IP report that can trigger replacement of another MAC.
+            replacement_clients.extend({ATTR_TRACKER_MAC: mac} for mac in associated_clients)
             retired = await get_mac_replacement(self.hass).async_candidates(self.ip, replacement_clients, updaters)
             await async_retire_macs(self.hass, retired, updaters)
 
@@ -2468,6 +2576,8 @@ class LuciUpdater(DataUpdateCoordinator):
                 continue
             if mac in self.devices:
                 continue
+            if (arp_ip := device.pop("_arp_ip", None)) and arp_ip == device.get(ATTR_TRACKER_IP):
+                device[ATTR_TRACKER_IP] = None
             if device.get("_independent_containment"):
                 # Check expiry before forwarding to an already loaded AP.
                 aliases = configured_group(self.hass).get(self._entry_id, {})
@@ -2655,6 +2765,16 @@ class LuciUpdater(DataUpdateCoordinator):
                     for key, value in published_device.items()
                     if key not in skip and value is not None
                 }
+        elif device.get("_wifi_association_only") and not is_new:
+            row = self.devices[device[ATTR_TRACKER_MAC]]
+            # A radio sighting confirms presence without supplying IP or traffic data.
+            for key in (ATTR_TRACKER_LAST_ACTIVITY, ATTR_TRACKER_SIGNAL, "signal_unit", "signal_source"):
+                row[key] = published_device[key]
+            if published_device[ATTR_TRACKER_CONNECTION] is not None:
+                row[ATTR_TRACKER_CONNECTION] = published_device[ATTR_TRACKER_CONNECTION]
+            if row.get("_arp_ip") or not row.get(ATTR_TRACKER_IP):
+                row[ATTR_TRACKER_IP] = published_device[ATTR_TRACKER_IP]
+                row["_arp_ip"] = published_device.get("_arp_ip")
         else:
             self.devices[device[ATTR_TRACKER_MAC]] = published_device
 
@@ -2734,7 +2854,7 @@ class LuciUpdater(DataUpdateCoordinator):
         elif action == DeviceAction.MOVE:
             await self.hass.async_add_executor_job(_LOGGER.debug, "Move device: %s", device[ATTR_TRACKER_MAC])
 
-        if device[ATTR_TRACKER_MAC] in self._moved_devices:
+        if device.get("_wifi_association_only") or device[ATTR_TRACKER_MAC] in self._moved_devices:
             return
 
         # Keep legacy behavior for older routers.
@@ -2855,7 +2975,8 @@ class LuciUpdater(DataUpdateCoordinator):
             except Exception:
                 online_uptime = ""
 
-        ip_value = ip_attr.get("ip") if isinstance(ip_attr, dict) else None
+        arp_ip = device.get("_arp_ip")
+        ip_value = ip_attr.get("ip") if isinstance(ip_attr, dict) else arp_ip
 
         # Speeds come only from the devicelist entry. A client listed only by a
         # node's Wi-Fi list (force load) has none: that is unknown, not idle.
@@ -2922,6 +3043,7 @@ class LuciUpdater(DataUpdateCoordinator):
 
         return {
             **metrics,
+            **({"_arp_ip": arp_ip} if arp_ip else {}),
             ATTR_TRACKER_ENTRY_ID: device[ATTR_TRACKER_ENTRY_ID],
             ATTR_TRACKER_UPDATER_ENTRY_ID: device.get(
                 ATTR_TRACKER_UPDATER_ENTRY_ID, device[ATTR_TRACKER_ENTRY_ID]
