@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 import re
 
-from .enum import Mode
+from .const import ATTR_DEVICE_MODEL, ATTR_MODEL
+from .enum import Mode, Model
 
 
 @dataclass(frozen=True)
@@ -70,12 +71,33 @@ def public_capabilities(data: dict) -> dict:
             "thermal": any(key == "thermal_control" for key, _ in profile.reads)}
 
 
+def has_dedicated_iot_wifi(data: dict) -> bool:
+    """Return True for firmwares with dedicated IoT WiFi."""
+    features = data.get("features", {})
+    wifi_features = features.get("wifi", {}) if isinstance(features, dict) else {}
+
+    if isinstance(wifi_features, dict) and str(wifi_features.get("iot_dev", "0")) == "1":
+        return True
+
+    model_enum = data.get(ATTR_MODEL)
+    model_str = str(data.get(ATTR_DEVICE_MODEL) or "").strip().lower()
+
+    return (
+        model_enum in (Model.RC01, Model.RC06)
+        or "rc01" in model_str
+        or "rc06" in model_str
+        or "be10000" in model_str
+        or "be7000" in model_str
+    )
+
+
 def panel_attributes(data: dict) -> dict:
-    """Project the current profile on both initial and refreshed HA states."""
+    """Project router metadata on both initial and refreshed HA states."""
+    attributes = {"dedicated_iot_wifi": has_dedicated_iot_wifi(data)}
     capabilities = public_capabilities(data)
     if not capabilities:
-        return {}
-    attributes = {"router_capabilities": capabilities}
+        return attributes
+    attributes["router_capabilities"] = capabilities
     unified = data.get("dual_band")
     if capabilities["unified_wifi"] and isinstance(unified, bool):
         attributes["wifi_unified"] = unified

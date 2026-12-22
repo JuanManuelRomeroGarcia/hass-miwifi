@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { deviceCountDetails } from "../custom_components/miwifi/www/pages/device-counts.js";
 
 const source = fs.readFileSync(new URL("../custom_components/miwifi/www/pages/status.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replaceAll("export ", "");
@@ -18,10 +19,10 @@ for (const language of ["en", "es", "de", "fr", "pt-BR", "ru", "tr", "zh-Hans"])
   const context = vm.createContext({
     html: (strings, ...values) => ({strings, values}),
     getMainRouterMac: () => mac, formatSignal: value => value,
-    logToBackend() {}, localize: key => translations[key] ?? key,
+    logToBackend() {}, localize: key => translations[key] ?? key, deviceCountDetails,
   });
   vm.runInContext(source + "\nglobalThis.render = renderStatus;", context);
-  const hass = {states: {
+  const hass = {entities: {}, callWS: async () => [], states: {
     "sensor.miwifi_topology": {entity_id: "sensor.miwifi_topology", attributes: {
       graph: {is_main: true, mac: "02:00:00:00:00:01", name: "Synthetic router"},
     }},
