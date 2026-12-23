@@ -8,6 +8,7 @@ import asyncio
 import time
 from collections import Counter
 from functools import cached_property
+from types import SimpleNamespace
 from typing import Any, Final
 
 from homeassistant.components.device_tracker import ENTITY_ID_FORMAT
@@ -637,8 +638,22 @@ async def async_setup_entry(
         hass.async_create_task(_notify())
 
 
-    # Initial fill
+    # Independent AP containment manages its own tracker host on setup.
+    from .ownership_containment import manager_for
+
+    containment = manager_for(hass, config_entry.entry_id)
+    cache = hass.data[DOMAIN].get("devices_cache", {})
     for device in updater.devices.values():
+        mac = str(device.get(ATTR_TRACKER_MAC, "")).strip().upper()
+        current = cache.get(mac)
+        if (
+            not containment
+            and current
+            and not current.get(ATTR_TRACKER_IS_RESTORED)
+            and (owner := current.get(ATTR_TRACKER_UPDATER_ENTRY_ID))
+            and owner != config_entry.entry_id
+        ):
+            continue
         add_device(device)
 
     # Dispatcher hook
@@ -721,6 +736,8 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
 
         self._device = dict(device)
         self._updater = updater
+        self._unsubscribe = None
+        self._subscription = None
         self._stay_online = max(int(stay_online or 0), 10)
         self._last_activity = LastActivityReader()
 
@@ -741,7 +758,13 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass."""
-        await CoordinatorEntity.async_added_to_hass(self)
+        # Let HA register one stable cleanup for the whole entity lifetime.
+        # Only the underlying subscription changes when the serving node moves.
+        self.coordinator = SimpleNamespace(async_add_listener=self._subscribe)
+        try:
+            await CoordinatorEntity.async_added_to_hass(self)
+        finally:
+            self.coordinator = self._updater
 
         # A restored client has not been reported since the start, and its node
         # may not list it before this tracker exists: on a full restart a node
@@ -795,21 +818,58 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
     @callback
     def update_from_router(self, device: dict) -> None:
         """Refresh a live client and its registry ownership after a mesh update."""
-        self._device = dict(device)
-        entry_id = self._device.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
         from .ownership_containment import manager_for
-        if entry_id and (not self._device.get('_independent_containment')
-                         or manager_for(self.hass, entry_id) is None):
+
+        entry_id = device.get(ATTR_TRACKER_UPDATER_ENTRY_ID)
+        if entry_id and (
+            not device.get("_independent_containment")
+            or manager_for(self.hass, entry_id) is None
+        ):
             _reparent_client_device(
                 self.hass,
                 self.mac_address,
                 entry_id,
-                self._device.get(ATTR_TRACKER_ROUTER_MAC_ADDRESS),
+                device.get(ATTR_TRACKER_ROUTER_MAC_ADDRESS),
             )
-        self.async_write_ha_state()
+        self._update_device_state(dict(device), force_write=True)
+
+    @callback
+    def _set_updater(self, updater: LuciUpdater) -> None:
+        """Follow the serving node, including a replacement after entry reload."""
+        self._updater = updater
+        self.coordinator = updater
+        if self._unsubscribe is not None:
+            self._subscribe(self._handle_coordinator_update, self.coordinator_context)
+
+    @callback
+    def _subscribe(self, listener, context):
+        self._detach()
+        node = self._updater
+        token = self._subscription = object()
+
+        @callback
+        def dispatch():
+            # A dispatch snapshot can outlive removal, even across A -> B -> A.
+            if self._subscription is not token:
+                return
+            entry = self.hass.data.get(DOMAIN, {}).get(node._entry_id)
+            if not entry or entry.get(UPDATER) is not node:
+                return
+            listener()
+
+        self._unsubscribe = node.async_add_listener(dispatch, context)
+        return self._detach
+
+    @callback
+    def _detach(self) -> None:
+        self._subscription = None
+        remove, self._unsubscribe = self._unsubscribe, None
+        if remove is not None:
+            remove()
 
     async def async_will_remove_from_hass(self) -> None:
         """Cleanup when entity is removed."""
+        self._detach()
         try:
             ent_map = self.hass.data.get(DOMAIN, {}).get("device_tracker_entities", {})
             ent_map.pop(self.unique_id, None)
@@ -1117,9 +1177,10 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
         # If device is not present in current refresh, keep last known attributes and
         # compute connectivity based on last_activity + stay_online window.
         if device is None:
+            last_activity = self._device.get(ATTR_TRACKER_LAST_ACTIVITY)
             last_ts: int = self._last_seen(
                 self._device,
-                self._last_activity.read(str(self._device.get(ATTR_TRACKER_LAST_ACTIVITY))),
+                self._last_activity.read(str(last_activity)) if last_activity else 0,
             )
             is_connected = False
             if last_ts:
@@ -1136,18 +1197,23 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
             self.async_write_ha_state()
             return
 
-        # Found device data (either from this updater or mesh-wide cache).
-        device = self._update_entry(dict(device))
+        self._update_device_state(dict(device))
 
-        # Connectivity: last_activity aging window. If router reports the device but we
-        # can't parse a timestamp, treat it as connected.
-        current_ts: int = self._last_activity.read(
-            str(device.get(ATTR_TRACKER_LAST_ACTIVITY))
+    @callback
+    def _update_device_state(self, device: dict, *, force_write: bool = False) -> None:
+        """Apply router and coordinator updates through the same presence logic."""
+        device = self._update_entry(device)
+        is_available: bool = self._updater.data.get(ATTR_STATE, False)
+
+        # Keep the last observation when a partial snapshot omits its timestamp.
+        last_activity = device.get(ATTR_TRACKER_LAST_ACTIVITY) or self._device.get(
+            ATTR_TRACKER_LAST_ACTIVITY
         )
-        if not current_ts:
-            current_ts = self._last_activity.read(
-                str(self._device.get(ATTR_TRACKER_LAST_ACTIVITY))
-            )
+        current_ts: int = (
+            self._last_activity.read(str(last_activity)) if last_activity else 0
+        )
+        if last_activity:
+            device[ATTR_TRACKER_LAST_ACTIVITY] = last_activity
         current_ts = self._last_seen(device, current_ts)
 
         if current_ts:
@@ -1164,7 +1230,8 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
             attr_changed.append(ATTR_TRACKER_LAST_ACTIVITY)
 
         if (
-            self._attr_available == is_available
+            not force_write
+            and self._attr_available == is_available
             and self._is_connected == is_connected
             and not attr_changed
         ):
@@ -1187,6 +1254,8 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
         if containment:
             track_device = containment.overlay(self.hass, self._updater._entry_id, track_device)
         entry_id: str | None = track_device.get(ATTR_TRACKER_ENTRY_ID)
+        if not containment:
+            entry_id = track_device.get(ATTR_TRACKER_UPDATER_ENTRY_ID) or entry_id
 
         device_registry: dr.DeviceRegistry = dr.async_get(self.hass)
         rows: list = device_registry_rows(
@@ -1211,10 +1280,12 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
             entry_id in self.hass.data.get(DOMAIN, {})
             and self._updater != self.hass.data[DOMAIN][entry_id][UPDATER]
         ):
-            self._updater = self.hass.data[DOMAIN][entry_id][UPDATER]
+            self._set_updater(self.hass.data[DOMAIN][entry_id][UPDATER])
             self._device[ATTR_TRACKER_ENTRY_ID] = entry_id
             mac_key = self.mac_address.upper()
             track_device = self._updater.devices.get(mac_key, track_device)
+            if containment:
+                track_device = containment.overlay(self.hass, entry_id, dict(track_device))
 
         return track_device
 
