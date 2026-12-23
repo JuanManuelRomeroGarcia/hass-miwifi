@@ -28,6 +28,8 @@ def test_wifi_unification_metadata_is_per_router_and_does_not_mutate_graph():
     main_sensor, leaf_sensor = MiWifiTopologyGraphSensor(main), MiWifiTopologyGraphSensor(leaf)
     assert main_sensor.extra_state_attributes["wifi_unified"] is True
     assert leaf_sensor.extra_state_attributes["wifi_unified"] is False
+    assert main_sensor.extra_state_attributes["dedicated_iot_wifi"] is True
+    assert leaf_sensor.extra_state_attributes["dedicated_iot_wifi"] is True
     assert "wifi_unified" not in main.data["topo_graph"]
     del leaf.data["dual_band"]
     assert "wifi_unified" not in leaf_sensor.extra_state_attributes
@@ -79,6 +81,7 @@ async def test_profile_survives_updater_topology_refresh(hass, nodes, role):
         refreshed = hass.states.get(eid).attributes
         assert refreshed["router_capabilities"] == caps
         assert refreshed["wifi_unified"] is not main
+        assert refreshed["dedicated_iot_wifi"] is True
         assert "router_capabilities" not in updater.data["topo_graph"]
         updater.data["device_sw_version"] = f"{firmware}0 (CN)"
         await updater._async_prepare_topo()
@@ -104,6 +107,16 @@ async def test_unverified_leaf_does_not_publish_or_query(mode, graph, extra):
     assert "router_capabilities" not in MiWifiTopologyGraphSensor(leaf).extra_state_attributes
     assert await async_panel_reads([leaf]) == []
     leaf.luci.get.assert_not_awaited()
+
+
+def test_dedicated_iot_is_independent_of_the_optional_iot_management_panel():
+    updater = router("rb01")
+    updater.entry_id = "leaf"
+    sensor = MiWifiTopologyGraphSensor(updater)
+    assert sensor.extra_state_attributes["dedicated_iot_wifi"] is False
+    updater.data["features"] = {"wifi": {"iot_dev": "1"}}
+    assert sensor.extra_state_attributes["dedicated_iot_wifi"] is True
+    assert "router_capabilities" not in sensor.extra_state_attributes
 
 
 async def test_panel_queries_only_reviewed_models_and_role_specific_reads():

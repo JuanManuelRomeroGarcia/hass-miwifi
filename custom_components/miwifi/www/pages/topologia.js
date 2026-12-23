@@ -1,3 +1,4 @@
+import { deviceCounts } from "./device-counts.js?v=__MIWIFI_VERSION__";
 import { html } from "../vendor/lit.js?v=__MIWIFI_VERSION__";
 import "../components/miwifi-topologia.js?v=__MIWIFI_VERSION__";
 import { logToBackend } from "./utils.js?v=__MIWIFI_VERSION__";
@@ -132,6 +133,7 @@ export async function renderTopologia(hass) {
 
   return html`
     <miwifi-topologia
+      .counts=${await deviceCounts(hass)}
       .data=${mainGraph}
       .devices=${connectedDevices}
       .nodes=${meshNodes}

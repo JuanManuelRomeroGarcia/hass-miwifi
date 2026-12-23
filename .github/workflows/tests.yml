@@ -37,6 +37,10 @@ jobs:
           cache-dependency-path: requirements_test.txt
       - name: Install test runtime
         run: |
+          # HA 2026.11/12 test fixtures still patch habluetooth.util.recover_adapter.
+          # Keep the last version verified on this matrix until the fixtures are updated.
+          export PIP_CONSTRAINT="$RUNNER_TEMP/ha-test-constraints.txt"
+          printf '%s\n' 'habluetooth==9.0.0' > "$PIP_CONSTRAINT"
           python -m pip install -r requirements_test.txt "${{ matrix.harness }}"
           python -m pip install "$(python .github/scripts/frontend_requirement.py)"
           python -c "from importlib.metadata import version; assert version('homeassistant') == '${{ matrix.version }}'"
