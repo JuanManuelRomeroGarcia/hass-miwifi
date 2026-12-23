@@ -213,49 +213,67 @@ class MiWiFiNewDeviceNotifier:
         self.translator = MiWiFiNotifier(hass, domain=DOMAIN)
 
     async def async_notify_new_device(self, router_ip: str, mac: str, new_device: dict, notified_store):
-        stored = await notified_store[router_ip].async_load() or {}
-        if mac in stored:
-            return
-
-        name = new_device.get("name", "Unknown")
-        ip = new_device.get("ip", "N/A")
-        conn_type = new_device.get("connection")
-
-        try:
-            conn_enum = Connection(int(conn_type))
-            conn_key = conn_enum.name.lower()
-            conn_phrase = conn_enum.phrase
-        except (ValueError, TypeError):
-            conn_key = "unknown"
-            conn_phrase = "Unknown"
-
-        translations = await self.translator.get_translations()
-
-        translations_type = translations.get("connection_type", {})
-        translations_notify = translations.get("notifications", {})
-        title = translations_notify.get("new_device_title", "New Device Detected on MiWiFi")
-        conn_str = translations_type.get(conn_key, conn_phrase)
-
-        message_template = translations_notify.get(
-            "new_device_message",
-            "📶 New device connected: **{name}**\n💻 MAC: `{mac}`\n🌐 IP: `{ip}`\n📡 Connection: `{conn}`"
+        lock = (
+            self.hass.data.setdefault(DOMAIN, {})
+            .setdefault("notified_macs_locks", {})
+            .setdefault("mesh", asyncio.Lock())
         )
+        mac_key = str(mac).strip().upper()
 
-        if any(p not in message_template for p in ("{name}", "{mac}", "{ip}", "{conn}")):
-            message_template = (
-                "📶 New device connected: **{name}**\n"
-                "💻 MAC: `{mac}`\n"
-                "🌐 IP: `{ip}`\n"
-                "📡 Connection: `{conn}`"
+        async with lock:
+            stored = await notified_store[router_ip].async_load() or {}
+            if mac_key in stored or mac in stored:
+                return
+
+            # Also check other mesh nodes' stores so roaming across nodes doesn't re-notify.
+            for other_ip, other_store in list(notified_store.items()):
+                if other_ip == router_ip:
+                    continue
+                other_stored = await other_store.async_load() or {}
+                if mac_key in other_stored or mac in other_stored:
+                    stored[mac_key] = True
+                    await notified_store[router_ip].async_save(stored)
+                    return
+
+            name = new_device.get("name", "Unknown")
+            ip = new_device.get("ip", "N/A")
+            conn_type = new_device.get("connection")
+
+            try:
+                conn_enum = Connection(int(conn_type))
+                conn_key = conn_enum.name.lower()
+                conn_phrase = conn_enum.phrase
+            except (ValueError, TypeError):
+                conn_key = "unknown"
+                conn_phrase = "Unknown"
+
+            translations = await self.translator.get_translations()
+
+            translations_type = translations.get("connection_type", {})
+            translations_notify = translations.get("notifications", {})
+            title = translations_notify.get("new_device_title", "New Device Detected on MiWiFi")
+            conn_str = translations_type.get(conn_key, conn_phrase)
+
+            message_template = translations_notify.get(
+                "new_device_message",
+                "📶 New device connected: **{name}**\n💻 MAC: `{mac}`\n🌐 IP: `{ip}`\n📡 Connection: `{conn}`"
             )
 
-        message = message_template.format(name=name, mac=mac, ip=ip, conn=conn_str)
+            if any(p not in message_template for p in ("{name}", "{mac}", "{ip}", "{conn}")):
+                message_template = (
+                    "📶 New device connected: **{name}**\n"
+                    "💻 MAC: `{mac}`\n"
+                    "🌐 IP: `{ip}`\n"
+                    "📡 Connection: `{conn}`"
+                )
 
-        await self.translator.notify(
-            message,
-            title=title,
-            notification_id=f"miwifi_new_device_{mac.replace(':', '_')}"
-        )
+            message = message_template.format(name=name, mac=mac, ip=ip, conn=conn_str)
 
-        stored[mac] = True
-        await notified_store[router_ip].async_save(stored)
+            await self.translator.notify(
+                message,
+                title=title,
+                notification_id=f"miwifi_new_device_{mac_key.replace(':', '_')}"
+            )
+
+            stored[mac_key] = True
+            await notified_store[router_ip].async_save(stored)
