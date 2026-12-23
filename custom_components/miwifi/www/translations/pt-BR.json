@@ -313,6 +313,8 @@
   "devices_table_hint": "Deslize horizontalmente para ver mais colunas. Selecione um cabeçalho para ordenar.",
   "devices_no_results": "Nenhum dispositivo corresponde a esta visualização.",
   "devices_wan_error": "Não foi possível alterar o acesso à Internet. Atualize e verifique o estado antes de tentar novamente.",
+  "devices_wan_pending": "Aguardando confirmação…",
+  "devices_wan_unconfirmed": "A alteração do acesso à Internet não foi confirmada. Verifique o estado do dispositivo antes de tentar novamente.",
   "devices_rename": "Renomear",
   "devices_rename_placeholder": "Nome (vazio restaura o original)",
   "devices_rename_error": "Não foi possível renomear o dispositivo. Verifique se você é administrador e tente novamente.",

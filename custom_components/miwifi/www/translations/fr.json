@@ -313,6 +313,8 @@
   "devices_table_hint": "Faites défiler horizontalement pour voir les autres colonnes. Sélectionnez un en-tête pour trier.",
   "devices_no_results": "Aucun appareil ne correspond à cette vue.",
   "devices_wan_error": "Impossible de modifier l’accès Internet. Actualisez et vérifiez l’état avant de réessayer.",
+  "devices_wan_pending": "En attente de confirmation…",
+  "devices_wan_unconfirmed": "La modification de l'accès à Internet n'a pas été confirmée. Vérifiez l'état de l'appareil avant de réessayer.",
   "devices_rename": "Renommer",
   "devices_rename_placeholder": "Nom (vide pour rétablir l’original)",
   "devices_rename_error": "Impossible de renommer l’appareil. Vérifiez que vous êtes administrateur et réessayez.",

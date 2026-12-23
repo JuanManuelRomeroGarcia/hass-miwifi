@@ -7,7 +7,7 @@ const path = "custom_components/miwifi/www/components/miwifi-device-cards.js";
 const source = fs.readFileSync(path, "utf8").replace(/^import .*;\r?\n/gm, "");
 const saved = new Map();
 const context = vm.createContext({
-  LitElement: class { requestUpdate() {} }, html: (strings, ...values) => ({ strings, values }), css: () => "",
+  LitElement: class { requestUpdate() {} disconnectedCallback() {} }, html: (strings, ...values) => ({ strings, values }), css: () => "",
   localize: key => key, customElements: { define() {} }, Intl,
   localStorage: { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) },
   console: { warn() {}, error() {} },
@@ -58,6 +58,8 @@ panel.hass.callService = () => { calls++; return new Promise(resolve => { releas
 const pending = panel._toggleWAN(devices[0], true);
 await panel._toggleWAN(devices[0], true);
 assert.equal(calls, 1);
+devices[0].attributes.internet_blocked = true;
+panel.hass.states = { [devices[0].entity_id]: devices[0] };
 release(); await pending;
 panel.hass.user.is_admin = false;
 await panel._toggleWAN(devices[0], true);
@@ -205,3 +207,95 @@ panel._sort = "last";
 panel._descending = false;
 assert.deepEqual(Array.from(panel._visibleDevices([later, earlier], topo), d => d.entity_id), [earlier.entity_id, later.entity_id]);
 console.log("PASS: numeric name/IP sorting, search, columns, preference restore, blocked storage, unavailable state, admin-only WAN writes, duplicate-write guard, failure feedback, admin-only registry renames and eight languages.");
+
+// A service acknowledgement is not an authoritative state update.
+const timers = new Map();
+let nextTimer = 0;
+context.setTimeout = fn => { timers.set(++nextTimer, fn); return nextTimer; };
+context.clearTimeout = id => timers.delete(id);
+const wan = new context.Panel();
+const client = device("WAN test", "192.0.2.70", -40);
+const otherClient = device("WAN control", "192.0.2.71", -40);
+client.attributes.internet_blocked = false;
+otherClient.attributes.internet_blocked = true;
+wan.hass = { user: { is_admin: true }, states: { [client.entity_id]: client, [otherClient.entity_id]: otherClient } };
+let wanCalls = [];
+wan.hass.callService = async (...args) => { wanCalls.push(args); };
+const cardBinding = (d, key) => {
+  const card = wan._renderCard(d, topo, {});
+  const i = card.strings.findIndex(s => s.includes(key));
+  assert.ok(i >= 0, "missing card binding " + key);
+  return card.values[i];
+};
+const changeWAN = async (d, desired) => {
+  const control = { checked: desired };
+  await cardBinding(d, "@change=")({ target: control });
+  return control.checked;
+};
+const pushWAN = (d, blocked) => {
+  d.attributes.internet_blocked = blocked;
+  wan.hass = { ...wan.hass, states: { ...wan.hass.states, [d.entity_id]: d } };
+  wan.willUpdate?.(new Map([["hass", null]]));
+};
+assert.equal(await changeWAN(client, true), true, "accepted block must not snap back to stale HA state");
+assert.equal(cardBinding(client, ".checked="), true, "rerender keeps requested position while awaiting confirmation");
+assert.equal(wan._wanPending.has(client.entity_id), true, "unconfirmed switch remains pending");
+assert.ok(JSON.stringify(wan._renderCard(client, topo, {})).includes("devices_wan_pending"));
+assert.equal(cardBinding(otherClient, ".checked="), true);
+await changeWAN(client, false);
+assert.equal(wanCalls.length, 1, "no repeat service while pending");
+assert.equal(wanCalls[0][0], "miwifi");
+assert.equal(wanCalls[0][1], "block_device");
+assert.equal(wanCalls[0][2].entity_id, client.entity_id);
+assert.equal(wanCalls[0][2].allow, false);
+pushWAN(client, false);
+assert.equal(cardBinding(client, ".checked="), true, "stale update does not clear pending");
+pushWAN(client, true);
+assert.equal(wan._wanPending.has(client.entity_id), false, "confirmed update releases guard");
+assert.equal(cardBinding(client, ".checked="), true);
+assert.equal(await changeWAN(client, false), false, "accepted unblock must not snap back");
+assert.equal(wanCalls[1][2].allow, true);
+assert.equal(cardBinding(client, ".checked="), false);
+pushWAN(client, false);
+assert.equal(wan._wanPending.has(client.entity_id), false);
+pushWAN(client, true);
+assert.equal(cardBinding(client, ".checked="), true, "external change wins after confirmation");
+// A rejected service displays the actual value and releases guard.
+wan.hass.callService = async () => { throw Error("failed"); };
+assert.equal(await changeWAN(client, false), true);
+assert.equal(wan._wanError, "devices_wan_error");
+assert.equal(wan._wanPending.has(client.entity_id), false);
+wan.hass.callService = async () => {};
+assert.equal(await changeWAN(client, false), false);
+assert.equal(timers.size, 1);
+const [timer, expire] = [...timers.entries()][0]; timers.delete(timer); expire();
+assert.equal(cardBinding(client, ".checked="), true, "timeout restores authoritative state");
+assert.equal(wan._wanPending.has(client.entity_id), false);
+assert.equal(wan._wanError, "devices_wan_unconfirmed");
+assert.equal(timers.size, 0);
+// Late confirmation after timeout updates the UI without any repeat write.
+pushWAN(client, false);
+assert.equal(cardBinding(client, ".checked="), false);
+let finishEarly;
+wan.hass.callService = () => new Promise(resolve => { finishEarly = resolve; });
+const early = changeWAN(client, true);
+pushWAN(client, true);
+assert.equal(wan._wanPending.has(client.entity_id), true, "still guard while service is in flight");
+finishEarly();
+assert.equal(await early, true);
+assert.equal(wan._wanPending.has(client.entity_id), false);
+assert.equal(timers.size, 0, "confirmed before response needs no timer");
+// Two distinct clients can be controlled independently; confirming one
+// cannot unlock the other, even if they are represented in the same Mesh.
+wan.hass.callService = async () => {};
+assert.equal(await changeWAN(client, false), false);
+assert.equal(await changeWAN(otherClient, false), false);
+assert.equal(wan._wanPending.size, 2);
+pushWAN(otherClient, false);
+assert.ok(wan._wanPending.has(client.entity_id));
+assert.ok(!wan._wanPending.has(otherClient.entity_id));
+assert.equal(timers.size, 1);
+wan.disconnectedCallback();
+assert.equal(wan._wanPending.size, 0);
+assert.equal(timers.size, 0);
+console.log("PASS: delayed WAN confirmation, block/unblock, duplicate and external updates, rejection, timeout, early confirmation and per-client isolation.");
