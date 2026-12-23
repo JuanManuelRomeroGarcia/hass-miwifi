@@ -154,7 +154,7 @@ async def test_roaming_updates_attributes_without_duplicate_listeners(hass):
             await origin._async_prepare_devices(origin.data)
             assert tracker.coordinator is origin
         assert len(origin._listeners) == 1
-        assert len(destination._listeners) == 1
+        assert len(destination._listeners) == 0
 
         origin.devices[MAC][ATTR_TRACKER_NAME] = "Renamed mesh client"
         tracker.async_write_ha_state.reset_mock()
@@ -271,3 +271,48 @@ async def test_malformed_timestamp_is_not_silently_accepted(hass):
             pass
         else:
             raise AssertionError("Malformed timestamps must retain the parser error")
+
+
+async def test_reload_replaces_subscription_and_ignores_late_dispatch(hass):
+    async with mesh(hass) as (tracker, origin, serving):
+        await serving._async_prepare_devices(serving.data)
+        for _ in range(5):
+            old = serving
+            await old.async_shutdown()
+            with patch("custom_components.miwifi.updater.LuciClient"):
+                serving = LuciUpdater(
+                    hass, old.ip, "test", entry_id=old._entry_id, is_force_load=True,
+                )
+            serving.update_interval = None
+            serving.data = dict(old.data)
+            serving.devices.update(old.devices)
+            hass.data[DOMAIN][old._entry_id] = {UPDATER: serving}
+            tracker.update_from_router(dict(serving.devices[MAC]))
+            assert tracker.coordinator is serving and tracker.unique_id == UID
+            assert not old._listeners and not origin._listeners
+            assert len(serving._listeners) == 1
+        await serving.async_shutdown()
+        hass.data[DOMAIN].pop(serving._entry_id)
+        serving.data[ATTR_STATE] = False
+        tracker.async_write_ha_state.reset_mock()
+        serving.async_update_listeners()
+        tracker.async_write_ha_state.assert_not_called()
+    assert not serving._listeners
+
+
+async def test_old_dispatch_after_round_trip_and_removal(hass):
+    async with mesh(hass) as (tracker, origin, destination):
+        # A coordinator dispatch can already hold a snapshot of the callbacks.
+        stale, context = next(iter(origin._listeners.values()))
+        assert context == tracker.coordinator_context
+        await destination._async_prepare_devices(destination.data)
+        await origin._async_prepare_devices(origin.data)
+        assert tracker.coordinator is origin
+        current, _ = next(iter(origin._listeners.values()))
+        with patch.object(tracker, "_update_device_state") as update:
+            update.side_effect = lambda *args: stale() if update.call_count == 1 else None
+            current()
+            update.assert_called_once()
+    with patch.object(tracker, "_update_device_state") as update:
+        current()
+        update.assert_not_called()

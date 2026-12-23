@@ -8,6 +8,7 @@ import asyncio
 import time
 from collections import Counter
 from functools import cached_property
+from types import SimpleNamespace
 from typing import Any, Final
 
 from homeassistant.components.device_tracker import ENTITY_ID_FORMAT
@@ -735,7 +736,8 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
 
         self._device = dict(device)
         self._updater = updater
-        self._listened_updaters: set[LuciUpdater] = {updater}
+        self._unsubscribe = None
+        self._subscription = None
         self._stay_online = max(int(stay_online or 0), 10)
         self._last_activity = LastActivityReader()
 
@@ -756,7 +758,13 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass."""
-        await CoordinatorEntity.async_added_to_hass(self)
+        # Let HA register one stable cleanup for the whole entity lifetime.
+        # Only the underlying subscription changes when the serving node moves.
+        self.coordinator = SimpleNamespace(async_add_listener=self._subscribe)
+        try:
+            await CoordinatorEntity.async_added_to_hass(self)
+        finally:
+            self.coordinator = self._updater
 
         # A restored client has not been reported since the start, and its node
         # may not list it before this tracker exists: on a full restart a node
@@ -827,19 +835,41 @@ class MiWifiDeviceTracker(ScannerEntity, CoordinatorEntity, RestoreEntity):
 
     @callback
     def _set_updater(self, updater: LuciUpdater) -> None:
-        """Follow the serving node without duplicating coordinator listeners."""
+        """Follow the serving node, including a replacement after entry reload."""
         self._updater = updater
         self.coordinator = updater
-        if updater not in self._listened_updaters:
-            self.async_on_remove(
-                updater.async_add_listener(
-                    self._handle_coordinator_update, self.coordinator_context
-                )
-            )
-            self._listened_updaters.add(updater)
+        if self._unsubscribe is not None:
+            self._subscribe(self._handle_coordinator_update, self.coordinator_context)
+
+    @callback
+    def _subscribe(self, listener, context):
+        self._detach()
+        node = self._updater
+        token = self._subscription = object()
+
+        @callback
+        def dispatch():
+            # A dispatch snapshot can outlive removal, even across A -> B -> A.
+            if self._subscription is not token:
+                return
+            entry = self.hass.data.get(DOMAIN, {}).get(node._entry_id)
+            if not entry or entry.get(UPDATER) is not node:
+                return
+            listener()
+
+        self._unsubscribe = node.async_add_listener(dispatch, context)
+        return self._detach
+
+    @callback
+    def _detach(self) -> None:
+        self._subscription = None
+        remove, self._unsubscribe = self._unsubscribe, None
+        if remove is not None:
+            remove()
 
     async def async_will_remove_from_hass(self) -> None:
         """Cleanup when entity is removed."""
+        self._detach()
         try:
             ent_map = self.hass.data.get(DOMAIN, {}).get("device_tracker_entities", {})
             ent_map.pop(self.unique_id, None)

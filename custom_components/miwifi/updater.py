@@ -1930,12 +1930,23 @@ class LuciUpdater(DataUpdateCoordinator):
         if self.is_repeater and self.is_force_load:
             nodes, _ = _known_mesh_nodes(self.hass)
         signals: dict[str, int | None] = {}
-        for device in response.get("list") or ():
+        rows = response.get("list") if response.get("code", 0) == 0 else None
+        if not isinstance(rows, list):
+            rows = []
+        if self.is_repeater and self.is_force_load:
+            # Offline, malformed or restored rows are not live associations.
+            rows = [
+                row for row in rows
+                if isinstance(row, dict)
+                and not row.get(ATTR_TRACKER_IS_RESTORED)
+                and ("online" not in row or str(row["online"]) == "1")
+            ]
+        for device in rows:
             mac = device.get(ATTR_TRACKER_MAC) if isinstance(device, dict) else None
             if isinstance(mac, str) and mac.strip() and mac.strip().upper() not in nodes:
                 signals[mac.strip().upper()] = device.get("signal")
         self._signals = signals
-        self._fresh_radio = signals if response.get("code", 0) == 0 else {}
+        self._fresh_radio = signals
         if radio_manager and radio_ticket:
             radio_manager.publish_ap_radio(self, radio_ticket, self._fresh_radio)
 
@@ -2027,7 +2038,7 @@ class LuciUpdater(DataUpdateCoordinator):
             self._filter_macs = new_filter_macs
             filter_macs = new_filter_macs
 
-        if "list" in response:
+        if rows:
             integrations: dict[str, dict] = {}
             node_macs: set[str] = set()
 
@@ -2035,7 +2046,7 @@ class LuciUpdater(DataUpdateCoordinator):
                 integrations = async_get_integrations(self.hass)
                 node_macs, _ = _known_mesh_nodes(self.hass)
 
-            for device in response["list"]:
+            for device in rows:
                 if not isinstance(device, dict):
                     continue
                 mac = device.get(ATTR_TRACKER_MAC)
@@ -2058,10 +2069,10 @@ class LuciUpdater(DataUpdateCoordinator):
                     device[ATTR_TRACKER_INTERNET_BLOCKED] = False
 
                 if self.is_repeater and self.is_force_load:
+                    device.setdefault("online", 1)
                     device |= {
                         ATTR_TRACKER_ENTRY_ID: self._entry_id,
                         ATTR_TRACKER_UPDATER_ENTRY_ID: self._entry_id,
-                        "online": 1,
                     }
 
                     action: DeviceAction = DeviceAction.ADD

@@ -13,9 +13,25 @@ MAC = "D6:0B:BE:26:F0:8B"
 OTHER = "CE:F2:A4:A0:37:46"
 
 
-@pytest.mark.parametrize("connected", [False, True])
+@pytest.mark.parametrize(
+    ("code", "fields", "connected"),
+    [
+        (0, None, False),
+        (0, {}, True),
+        (0, {"online": 1}, True),
+        (0, {"online": "1"}, True),
+        (0, {"online": 0}, False),
+        (0, {"online": "0"}, False),
+        (0, {"online": None}, False),
+        (0, {"online": "bad"}, False),
+        (0, {"online": 1.5}, False),
+        (0, {"is_restored": True}, False),
+        (1, {"online": 1}, False),
+        (1, {}, False),
+    ],
+)
 async def test_force_load_census_releases_only_connected_purged_clients(
-    hass, connected
+    hass, code, fields, connected
 ):
     with patch("custom_components.miwifi.updater.LuciClient"):
         leaf = LuciUpdater(
@@ -25,12 +41,15 @@ async def test_force_load_census_releases_only_connected_purged_clients(
         leaf.data = {"mode": Mode.MESH_NODE}
         leaf.luci.wifi_connect_devices = AsyncMock(
             return_value={
-                "code": 0,
-                "list": [{"mac": MAC, "wifiIndex": 2, "signal": 64}]
-                if connected
+                "code": code,
+                "list": [{"mac": MAC, "wifiIndex": 2, "signal": 64, **fields}]
+                if fields is not None
                 else [],
             }
         )
+        leaf.devices[OTHER] = {"mac": OTHER, "last_activity": "old"}
+        if code:
+            leaf.luci.wifi_connect_devices.return_value["list"].append({"mac": OTHER})
         leaf.luci.macfilter_info = AsyncMock(return_value={})
         await get_purged_clients(hass).async_mark({MAC, OTHER})
         with (
@@ -51,6 +70,7 @@ async def test_force_load_census_releases_only_connected_purged_clients(
         ):
             await leaf._async_prepare_devices(leaf.data)
 
+        assert leaf.devices[OTHER]["last_activity"] == "old"
         assert (MAC in leaf.devices) is connected
         reloaded = PurgedClients(hass)
         assert await reloaded.async_blocked(MAC) is not connected
