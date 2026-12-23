@@ -32,6 +32,8 @@ from .const import (
     STORE_AUTO_PURGE,
     DEFAULT_AUTO_PURGE_AT,
     DEFAULT_AUTO_PURGE_EVERY_DAYS,
+    DEFAULT_AUTO_PURGE_INACTIVE_DAYS,
+    DEFAULT_AUTO_PURGE_ONLY_RANDOMIZED,
     CONF_ENABLE_DEVICE_SENSORS,
     DEFAULT_ENABLE_DEVICE_SENSORS,
     CONF_DEVICE_SENSORS_GLOBAL,
@@ -370,6 +372,21 @@ async def get_global_auto_purge(hass: HomeAssistant) -> dict:
     if "at" not in data:
         data["at"] = DEFAULT_AUTO_PURGE_AT
         changed = True
+    if "inactive_days" not in data:
+        # Keep the effective cutoff of the previous release on upgrade.
+        # Subsequent schedule changes must not change deletion eligibility.
+        try:
+            previous_days = int(data.get("every_days", DEFAULT_AUTO_PURGE_EVERY_DAYS))
+        except (TypeError, ValueError):
+            previous_days = DEFAULT_AUTO_PURGE_INACTIVE_DAYS
+        data["inactive_days"] = (
+            previous_days if 1 <= previous_days <= 3650
+            else DEFAULT_AUTO_PURGE_INACTIVE_DAYS
+        )
+        changed = True
+    if "only_randomized" not in data:
+        data["only_randomized"] = DEFAULT_AUTO_PURGE_ONLY_RANDOMIZED
+        changed = True
 
     norm_at = _normalize_time_str(data.get("at"))
     if norm_at != data.get("at"):
@@ -382,7 +399,9 @@ async def get_global_auto_purge(hass: HomeAssistant) -> dict:
 async def set_global_auto_purge(
     hass: HomeAssistant,
     *, every_days: int | None = None,
-    at: str | None = None
+    at: str | None = None,
+    inactive_days: int | None = None,
+    only_randomized: bool | None = None,
 ) -> dict:
     "Updates and persists the global autopurge configuration."
     data = await get_global_auto_purge(hass)
@@ -390,6 +409,13 @@ async def set_global_auto_purge(
         data["every_days"] = int(every_days)
     if at is not None:
         data["at"] = _normalize_time_str(at)
+    if inactive_days is not None:
+        inactive_days = int(inactive_days)
+        if not 1 <= inactive_days <= 3650:
+            raise ValueError("Auto-purge inactivity days must be between 1 and 3650")
+        data["inactive_days"] = inactive_days
+    if only_randomized is not None:
+        data["only_randomized"] = bool(only_randomized)
     await _auto_purge_store(hass).async_save(data)
     return data
 
