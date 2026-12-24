@@ -17,7 +17,13 @@ from homeassistant.const import (
     CONF_TIMEOUT,
     EVENT_HOMEASSISTANT_STOP,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, ServiceCall
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    SupportsResponse,
+)
 from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
@@ -213,7 +219,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for service_name, service in SERVICES:
         if not hass.services.has_service(DOMAIN, service_name):
             async_register_admin_service(
-                hass, DOMAIN, service_name, service(hass).async_call_service, service.schema
+                hass,
+                DOMAIN,
+                service_name,
+                service(hass).async_call_service,
+                service.schema,
+                getattr(service, "supports_response", SupportsResponse.NONE),
             )
     # Program auto-purge
     schedule_auto_purge(hass, entry, kickoff=True)

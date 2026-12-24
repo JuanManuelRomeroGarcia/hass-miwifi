@@ -27,7 +27,6 @@
     "status_blocked": "ENGELLENDİ",
     "status_unblocked": "ENGEL KALDIRILDI",
     "download_ready": "📦 Günlükler hazır: <a href='{url}' target='_blank'>İndir</a>",
-    "calc_passwd_message": "🔐 Parolanız: <b>{passwd}</b>",
     "self_check_title": "Yönlendirici Uyumluluk Başarısız",
     "self_check_message": "🔍 Yönlendiricide ({model}) uyumsuz yöntemler tespit edildi.",
     "suggest_unsupported_title": "Desteklenmeyen Model Algılandı",

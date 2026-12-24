@@ -27,7 +27,12 @@ from homeassistant.const import __version__ as HA_VERSION
 import homeassistant.components.persistent_notification as pn
 import voluptuous as vol
 from homeassistant.const import CONF_DEVICE_ID, CONF_IP_ADDRESS, CONF_TYPE
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
@@ -45,7 +50,6 @@ from .const import (
     CONF_URI,
     EVENT_LUCI,
     EVENT_TYPE_RESPONSE,
-    NAME,
     SERVICE_CALC_PASSWD,
     SERVICE_REQUEST,
     UPDATER,
@@ -116,6 +120,8 @@ class _I18nMixin:
 class MiWifiServiceCall:
     """Parent class for all MiWifi service calls."""
 
+    supports_response = SupportsResponse.NONE
+
     schema = vol.Schema({
         vol.Required(CONF_DEVICE_ID): vol.All(
             cv.ensure_list,
@@ -183,26 +189,15 @@ class MiWifiCalcPasswdServiceCall(MiWifiServiceCall):
     salt_old: str = "A2E371B0-B34B-48A5-8C40-A7133F3B5D88"
     salt_new: str = "6d2df50a-250f-4a30-a5e6-d44fb0960aa0"
 
-    async def async_call_service(self, service: ServiceCall) -> None:
+    # Every Home Assistant user can read a notification: answer the caller only.
+    supports_response = SupportsResponse.ONLY
+
+    async def async_call_service(self, service: ServiceCall) -> ServiceResponse:
         updater: LuciUpdater = self.get_updater(service)
 
         if hw_version := updater.data.get(ATTR_DEVICE_HW_VERSION):
             _salt: str = hw_version + (self.salt_new if "/" in hw_version else self.salt_old)
-            passwd = hashlib.md5(_salt.encode()).hexdigest()[:8]
-
-            notifier = MiWiFiNotifier(self.hass)
-            translations = await notifier.get_translations()
-            message_template = translations.get("notifications", {}).get(
-                "calc_passwd_message", "🔐 Your password is: <b>{passwd}</b>"
-            )
-            message = message_template.replace("{passwd}", passwd)
-
-            await notifier.notify(
-                message=message,
-                title=NAME,
-                notification_id="miwifi_calc_passwd"
-            )
-            return
+            return {"password": hashlib.md5(_salt.encode()).hexdigest()[:8]}
 
         raise vol.Invalid(f"Integration with ip address: {updater.ip} does not support this service.")
 

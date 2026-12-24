@@ -27,7 +27,6 @@
     "status_blocked": "BLOCKIERT",
     "status_unblocked": "ENTBLOCKT",
     "download_ready": "📦 Logs sind bereit: <a href='{url}' target='_blank'>Herunterladen</a>",
-    "calc_passwd_message": "🔐 Ihr Passwort lautet: <b>{passwd}</b>",
     "self_check_title": "Router-Kompatibilität fehlgeschlagen",
     "self_check_message": "🔍 Auf dem Router ({model}) wurden inkompatible Methoden erkannt.",
     "suggest_unsupported_title": "Nicht unterstütztes Modell erkannt",

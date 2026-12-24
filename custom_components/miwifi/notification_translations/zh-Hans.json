@@ -27,7 +27,6 @@
     "status_blocked": "已阻止",
     "status_unblocked": "已解除阻止",
     "download_ready": "📦 日志已准备好: <a href='{url}' target='_blank'>点击下载</a>",
-    "calc_passwd_message": "🔐 您的密码: <b>{passwd}</b>",
     "self_check_title": "路由器兼容性检查失败",
     "self_check_message": "🔍 路由器 ({model}) 上检测到不兼容的方法。",
     "suggest_unsupported_title": "检测到不受支持的型号",
