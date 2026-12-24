@@ -12,6 +12,11 @@ from homeassistant.const import (
 )
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 from httpx import codes
 
 try:
@@ -373,12 +378,14 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
         self, user_input: dict | None = None
     ) -> FlowResult:
         errors: dict[str, str] = {}
+        # A rejected form shows what was typed, never the stored password.
+        submitted = user_input
 
         if user_input is not None and _invalid_presence_timing(user_input):
             return self.async_show_form(
                 step_id="device_settings",
                 data_schema=self.add_suggested_values_to_schema(
-                    await self._get_device_options_schema(), user_input
+                    await self._get_device_options_schema(), submitted
                 ),
                 errors={CONF_STAY_ONLINE: "presence_too_short"},
                 description_placeholders={
@@ -387,6 +394,12 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
             )
 
         if user_input is not None:
+            # Left empty, the stored password stays.
+            user_input = {
+                **user_input,
+                CONF_PASSWORD: user_input.get(CONF_PASSWORD)
+                or get_config_value(self._config_entry, CONF_PASSWORD, ""),
+            }
             code, reason = await async_verify_access(
                 self.hass,
                 user_input[CONF_IP_ADDRESS],
@@ -441,7 +454,7 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="device_settings",
             data_schema=self.add_suggested_values_to_schema(
-                await self._get_device_options_schema(), user_input
+                await self._get_device_options_schema(), submitted
             ),
             errors=errors,
             description_placeholders={
@@ -470,7 +483,10 @@ class MiWifiOptionsFlow(config_entries.OptionsFlow):
                                if entry.entry_id != self._config_entry.entry_id})
             schema: dict = {
                 vol.Required(CONF_IP_ADDRESS, default=get_config_value(self._config_entry, CONF_IP_ADDRESS, "")): str,
-                vol.Required(CONF_PASSWORD, default=get_config_value(self._config_entry, CONF_PASSWORD, "")): str,
+                # Never prefilled: a default is sent to whoever opens the form.
+                vol.Optional(CONF_PASSWORD): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
                 vol.Required(CONF_ENCRYPTION_ALGORITHM, default=get_config_value(
                     self._config_entry, CONF_ENCRYPTION_ALGORITHM, EncryptionAlgorithm.SHA1
                 )): vol.In([EncryptionAlgorithm.SHA1, EncryptionAlgorithm.SHA256]),
