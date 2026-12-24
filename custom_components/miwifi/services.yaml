@@ -40,7 +40,7 @@ calc_passwd:
 
 request:
   name: Send request
-  description: Send request to router.
+  description: Send request to router. The response event masks passwords, tokens and user names.
   fields:
     device_id:
       name: Router

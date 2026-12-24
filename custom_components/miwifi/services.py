@@ -56,7 +56,12 @@ from .const import (
     DOMAIN
 )
 from .exceptions import LuciError
-from .updater import LuciUpdater, async_get_updater, async_get_integrations
+from .updater import (
+    LuciUpdater,
+    _mask_log_secrets,
+    async_get_integrations,
+    async_get_updater,
+)
 from .frontend import async_save_manual_main_mac, async_clear_manual_main_mac
 from .unsupported import (
     safe_call_with_support,
@@ -242,12 +247,13 @@ class MiWifiRequestServiceCall(MiWifiServiceCall):
             None,
         )
         if device is not None:
+            # The recorder stores events, and backups include its database.
             self.hass.bus.async_fire(EVENT_LUCI, {
                 CONF_DEVICE_ID: device.id,
                 CONF_TYPE: EVENT_TYPE_RESPONSE,
-                CONF_URI: uri,
-                CONF_REQUEST: body,
-                CONF_RESPONSE: response,
+                CONF_URI: redact_url_credentials(uri, "***"),
+                CONF_REQUEST: _mask_log_secrets(body),
+                CONF_RESPONSE: _mask_log_secrets(response),
             })
 
 
