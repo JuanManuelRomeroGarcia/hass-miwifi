@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from ipaddress import IPv4Address, IPv4Network
+import socket
 from typing import Any
 
 from homeassistant import config_entries
@@ -25,6 +27,43 @@ from .logger import _LOGGER
 
 TOPO_PATH = "/cgi-bin/luci/api/misystem/topo_graph"
 
+# Far more nodes than a mesh has; an answer with more is not a router's.
+MAX_DEVICES = 32
+
+# The networks a home router can be on (RFC 1918).
+LOCAL_NETWORKS = tuple(
+    IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+
+
+def _local_address(value: Any) -> str | None:
+    """Return the IPv4 address of a device on the local network, or None."""
+    try:
+        address = IPv4Address(str(value).strip())
+    except ValueError:
+        return None
+    if not any(address in network for network in LOCAL_NETWORKS):
+        return None
+    return str(address)
+
+
+async def _resolve_local(hass: HomeAssistant, host: str) -> str | None:
+    """Resolve a well-known router name, only when it names a local device.
+
+    A Xiaomi router answers for miwifi.com on its own network. Behind another
+    DNS server the same name is a public web site, which must not be asked for
+    a topology, let alone believed. The address is returned, and not a yes, so
+    that the request goes to the address that was checked.
+    """
+    try:
+        found = await hass.loop.getaddrinfo(
+            host, None, family=socket.AF_INET, type=socket.SOCK_STREAM
+        )
+    except OSError:
+        return None
+    addresses = [_local_address(info[4][0]) for info in found]
+    return addresses[0] if addresses and all(addresses) else None
+
 
 async def _fetch_topo_graph_raw(client: AsyncClient, host: str) -> dict:
     """Fetch topo_graph without relying on LuciClient URL/protocol logic."""
@@ -34,7 +73,7 @@ async def _fetch_topo_graph_raw(client: AsyncClient, host: str) -> dict:
         url = f"{scheme}://{host}{TOPO_PATH}"
         try:
             _LOGGER.debug("[MiWiFi] Discovery trying topo_graph: %s", url)
-            r = await client.get(url, timeout=DEFAULT_CHECK_TIMEOUT, follow_redirects=True)
+            r = await client.get(url, timeout=DEFAULT_CHECK_TIMEOUT, follow_redirects=False)
             r.raise_for_status()
             data = r.json()
 
@@ -77,7 +116,10 @@ def async_start_discovery(hass: HomeAssistant) -> None:
 async def async_discover_devices(hass: HomeAssistant, client: AsyncClient) -> list[str]:
     response: dict = {}
 
-    for address in (CLIENT_ADDRESS, CLIENT_ADDRESS_IP, CLIENT_ADDRESS_DEFAULT):
+    for host in (CLIENT_ADDRESS, CLIENT_ADDRESS_IP, CLIENT_ADDRESS_DEFAULT):
+        if (address := await _resolve_local(hass, host)) is None:
+            _LOGGER.debug("[MiWiFi] Discovery: %s is not a local device, skipping", host)
+            continue
         try:
             response = await _fetch_topo_graph_raw(client, address)
             break
@@ -85,13 +127,12 @@ async def async_discover_devices(hass: HomeAssistant, client: AsyncClient) -> li
             continue
 
     graph = response.get("graph") if isinstance(response, dict) else None
-    ip = (graph or {}).get("ip") if isinstance(graph, dict) else None
-    if not ip:
-        _LOGGER.debug("[MiWiFi] Discovery: topo_graph returned no ip: %s", response)
+    main_ip = _local_address(graph.get("ip")) if isinstance(graph, dict) else None
+    if main_ip is None:
+        _LOGGER.debug("[MiWiFi] Discovery: topo_graph returned no local ip: %s", response)
         return []
 
     devices: list[str] = []
-    main_ip = str(ip).strip()
 
     # aquí mantenemos tu check (pero si falla por LuciError, tu lógica ya lo acepta)
     devices.append(main_ip)
@@ -123,13 +164,13 @@ def async_trigger_discovery(hass: HomeAssistant, discovered_devices: list[str]) 
 
 async def async_prepare_leafs(client: AsyncClient, devices: list[str], leafs: list) -> list[str]:
     for leaf in leafs:
-        ip = (leaf or {}).get("ip")
-        hw = (leaf or {}).get("hardware")
-        if not ip or not hw:
+        if len(devices) >= MAX_DEVICES:
+            break
+        if not isinstance(leaf, dict) or not leaf.get("hardware"):
             continue
 
-        leaf_ip = str(ip).strip()
-        if leaf_ip in devices:
+        leaf_ip = _local_address(leaf.get("ip"))
+        if leaf_ip is None or leaf_ip in devices:
             continue
         devices.append(leaf_ip)
 
