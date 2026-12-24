@@ -225,7 +225,9 @@ If setup reports `Router {ip} not supported`, include that message and the route
 model in a [new issue](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/issues/new/choose).
 For mesh routing or counter problems, follow the [support capture guide](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Mesh-support-capture)
 and share only the anonymized `mesh_support` section publicly. The rest of a
-diagnostics download can contain device and network information.
+diagnostics download replaces client and router names, MAC and IP addresses with
+aliases and removes credentials and the serial number, but review it before sharing:
+it still describes your network, and a firmware can report details under other fields.
 
 ## Home Assistant compatibility
 

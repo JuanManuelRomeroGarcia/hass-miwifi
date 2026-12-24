@@ -35,8 +35,11 @@ from .redaction import (
     CREDENTIAL_FIELDS,
     collect_credential_values,
     credential_keys,
+    is_credential_key,
+    normalize_key,
     redact_echoes,
 )
+from .router_dump import DumpRedactor
 
 TO_REDACT: Final = {
     CONF_PASSWORD,
@@ -50,7 +53,15 @@ TO_REDACT: Final = {
     "ipv4",
     "ssid",
     "pwd",
+    # The default root password of older models derives from the serial.
+    "sn",
+    "serial",
+    "device_hw_version",
 } | CREDENTIAL_FIELDS
+
+# The serial again, as normalize_key() spells it, to find where it is repeated.
+_SERIAL_KEYS: Final = frozenset({"sn", "serial", "devicehwversion"})
+_MARKER: Final = "**REDACTED**"
 
 # CPE payloads can contain subscriber IDs and nested IPv4/IPv6 addresses.
 CPE_REDACT: Final = TO_REDACT | {
@@ -105,6 +116,29 @@ def _redact_diagnostic(value, redactions):
     )
 
 
+class _IdentifierAliases(DumpRedactor):
+    """Alias names, MACs and IPs in data whose credentials are already redacted.
+
+    One instance serves a whole download, so a client keeps the same alias in
+    the config entry, the stored devices and the router answers.
+    """
+
+    def _find_secrets(self, value, private=False):
+        """Leave credentials to the redaction that ran before."""
+
+    def _walk(self, value, key=""):
+        normalized = normalize_key(key)
+        # Entry IDs are random and link clients to the entries that own them.
+        if (
+            value == _MARKER
+            or is_credential_key(key)
+            or normalized in {"entryid", "updaterentryid"}
+        ):
+            return value
+        # An entry's title is the user's, a firmware's contains the router name.
+        return super()._walk(value, "name" if normalized == "title" else key)
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> dict:
@@ -143,8 +177,13 @@ async def async_get_config_entry_diagnostics(
                 redactions,
             )
 
-    secrets = collect_credential_values(credential_sources)
-    return redact_echoes(_data, secrets)
+    secrets = collect_credential_values(credential_sources, _SERIAL_KEYS)
+    # mesh_support has aliases of its own, stable for as long as HA runs.
+    mesh_support = _data.pop("mesh_support")
+    return {
+        **_IdentifierAliases().redact(redact_echoes(_data, secrets)),
+        "mesh_support": redact_echoes(mesh_support, secrets),
+    }
 
 
 async def suggest_unsupported_issue(
