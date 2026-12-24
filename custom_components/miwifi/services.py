@@ -14,7 +14,7 @@ import zipfile
 from .logger import _LOGGER, async_recreate_log_handlers
 from typing import Final
 from .sensor import MiWifiNATRulesSensor 
-from .notifier import MiWiFiNotifier
+from .notifier import MiWiFiNotifier, plain_text
 from .helper import device_config_entry_ids, device_registry_rows, parse_last_activity
 from .purged_clients import get_purged_clients
 from .mac_replacement import get_mac_replacement
@@ -490,7 +490,7 @@ class MiWifiBlockDeviceServiceCall:
         )
 
 
-        message = message_template.replace("{name}", friendly_name).replace("{status}", status)
+        message = message_template.replace("{name}", plain_text(friendly_name)).replace("{status}", status)
 
         await notifier.notify(
             message,
@@ -1090,7 +1090,7 @@ class MiWifiTestGuestWifiServiceCall(MiWifiMainOrDeviceServiceCall):
         msg = (
             msg_tpl
             .replace("{state}", state_on if guest["enabled"] else state_off)
-            .replace("{ssid}", guest["ssid"] or "-")
+            .replace("{ssid}", plain_text(guest["ssid"] or "-"))
             .replace("{encryption}", guest["encryption"] or "-")
             .replace("{ifname}", guest["ifname"] or "-")
             .replace("{source}", "wifi_diagnostics")
@@ -1257,7 +1257,7 @@ class MiWifiSetGuestWifiServiceCall(_I18nMixin, MiWifiMainOrDeviceServiceCall):
         msg = (
             msg_tpl
             .replace("{state}", state_on if new_enabled else state_off)
-            .replace("{ssid}", payload.get("ssid", "(no change)"))
+            .replace("{ssid}", plain_text(payload.get("ssid", "(no change)")))
             .replace("{encryption}", payload.get("encryption", effective_encryption) or "(no change)")
         )
         await notifier.notify(msg, title=title, notification_id="miwifi_set_guest_wifi")
@@ -1886,7 +1886,7 @@ class MiWifiConfigureMacReplacementServiceCall:
         notifier = MiWiFiNotifier(self.hass)
         translations = await notifier.get_translations() or {}
         messages = translations.get("notifications", {})
-        clients = ", ".join(names[0] for names in service.data["clients"].values())
+        clients = ", ".join(plain_text(names[0]) for names in service.data["clients"].values())
         message = (messages.get("mac_replacement_configured", "Automatic MAC replacement configured for: {clients}")
                    .replace("{clients}", clients or messages.get("none", "none")))
         await notifier.notify(

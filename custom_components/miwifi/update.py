@@ -7,7 +7,7 @@ import asyncio
 from .logger import _LOGGER
 from typing import Any, Final
 from .enum import Connection
-from .notifier import MiWiFiNotifier
+from .notifier import MiWiFiNotifier, plain_text
 
 from homeassistant.components.update import (
     ATTR_IN_PROGRESS,
@@ -249,7 +249,7 @@ class MiWiFiNewDeviceNotifier:
                 "📡 Connection: `{conn}`"
             )
 
-        message = message_template.format(name=name, mac=mac, ip=ip, conn=conn_str)
+        message = message_template.format(name=plain_text(name), mac=mac, ip=ip, conn=conn_str)
 
         await self.translator.notify(
             message,

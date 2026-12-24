@@ -2,8 +2,26 @@ from pathlib import Path
 from homeassistant.util.json import load_json
 import homeassistant.components.persistent_notification as pn
 from logging import getLogger
+import re
 
 _LOGGER = getLogger("miwifi")
+
+# What starts Markdown or HTML inside a line, and what makes a bare address a
+# link. An underscore inside a word starts nothing and is common in host names.
+_MARKDOWN = re.compile(
+    r"[\\`*\[\]<>~&|@]|(?<![^\W_])_|_(?![^\W_])|(?<=:)//|(?<=www)\.", re.IGNORECASE
+)
+
+
+def plain_text(value) -> str:
+    """Escape a name so a notification shows it as it is.
+
+    Whoever joins the Wi-Fi chooses the client's name, and notifications are
+    rendered as Markdown: a name could show a link or load a remote image.
+    """
+    return _MARKDOWN.sub(
+        lambda match: "\\" + match.group(), " ".join(str(value).split())
+    )
 
 class MiWiFiNotifier:
     def __init__(self, hass, domain: str = "miwifi"):

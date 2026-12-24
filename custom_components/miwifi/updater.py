@@ -7,7 +7,7 @@ import asyncio
 import aiohttp
 import contextlib
 from .logger import _LOGGER
-from .notifier import MiWiFiNotifier
+from .notifier import MiWiFiNotifier, plain_text
 from .miwifi_utils import parse_memory_to_mb
 from .ownership_containment import configured_group, manager_for
 from .cpe_ipv6 import is_cb0401v2
@@ -3896,7 +3896,7 @@ class LuciUpdater(DataUpdateCoordinator):
             "new_device_message",
             "📶 New device connected: {name} ({mac})"
         )
-        message = message_template.replace("{name}", name).replace("{mac}", mac)
+        message = message_template.replace("{name}", plain_text(name)).replace("{mac}", mac)
 
         await notifier.notify(
             message,
