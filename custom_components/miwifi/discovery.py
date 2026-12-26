@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 from ipaddress import IPv4Address, IPv4Network
+import json
 import socket
 from typing import Any
 
@@ -30,14 +30,22 @@ TOPO_PATH = "/cgi-bin/luci/api/misystem/topo_graph"
 # Far more nodes than a mesh has; an answer with more is not a router's.
 MAX_DEVICES = 32
 
-# The networks a home router can be on (RFC 1918).
+# The entries looked at to find them, the invalid and repeated ones included.
+MAX_LEAFS = 256
+
+# The size of a topology answer. One that describes MAX_LEAFS nodes is smaller.
+MAX_TOPOLOGY_BYTES = 1_000_000
+
+# The private IPv4 ranges (RFC 1918). An address in them is not a public one,
+# but it can belong to another subnet than Home Assistant's: a routed VLAN or a
+# VPN, for example. Which one is not checked.
 LOCAL_NETWORKS = tuple(
     IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
 
 
 def _local_address(value: Any) -> str | None:
-    """Return the IPv4 address of a device on the local network, or None."""
+    """Return a private (RFC 1918) IPv4 address, or None for anything else."""
     try:
         address = IPv4Address(str(value).strip())
     except ValueError:
@@ -48,7 +56,7 @@ def _local_address(value: Any) -> str | None:
 
 
 async def _resolve_local(hass: HomeAssistant, host: str) -> str | None:
-    """Resolve a well-known router name, only when it names a local device.
+    """Resolve a well-known router name, only when its address is private.
 
     A Xiaomi router answers for miwifi.com on its own network. Behind another
     DNS server the same name is a public web site, which must not be asked for
@@ -65,6 +73,30 @@ async def _resolve_local(hass: HomeAssistant, host: str) -> str | None:
     return addresses[0] if addresses and all(addresses) else None
 
 
+async def _get_limited(client: AsyncClient, url: str) -> bytes:
+    """Return the body of an answer, giving up once it is over the limit.
+
+    The body is not asked compressed, nor accepted so: a small one could expand
+    to any size.
+    """
+    async with client.stream(
+        "GET",
+        url,
+        headers={"Accept-Encoding": "identity"},
+        timeout=DEFAULT_CHECK_TIMEOUT,
+        follow_redirects=False,
+    ) as response:
+        response.raise_for_status()
+        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise LuciError("compressed answer")
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body += chunk
+            if len(body) > MAX_TOPOLOGY_BYTES:
+                raise LuciError(f"answer over {MAX_TOPOLOGY_BYTES} bytes")
+        return bytes(body)
+
+
 async def _fetch_topo_graph_raw(client: AsyncClient, host: str) -> dict:
     """Fetch topo_graph without relying on LuciClient URL/protocol logic."""
     last_exc: Exception | None = None
@@ -73,9 +105,7 @@ async def _fetch_topo_graph_raw(client: AsyncClient, host: str) -> dict:
         url = f"{scheme}://{host}{TOPO_PATH}"
         try:
             _LOGGER.debug("[MiWiFi] Discovery trying topo_graph: %s", url)
-            r = await client.get(url, timeout=DEFAULT_CHECK_TIMEOUT, follow_redirects=False)
-            r.raise_for_status()
-            data = r.json()
+            data = json.loads(await _get_limited(client, url))
 
             # Xiaomi suele devolver {"code":0, "graph":{...}} cuando OK
             if isinstance(data, dict) and data.get("code") == 0 and "graph" in data:
@@ -118,7 +148,7 @@ async def async_discover_devices(hass: HomeAssistant, client: AsyncClient) -> li
 
     for host in (CLIENT_ADDRESS, CLIENT_ADDRESS_IP, CLIENT_ADDRESS_DEFAULT):
         if (address := await _resolve_local(hass, host)) is None:
-            _LOGGER.debug("[MiWiFi] Discovery: %s is not a local device, skipping", host)
+            _LOGGER.debug("[MiWiFi] Discovery: %s has no private address, skipping", host)
             continue
         try:
             response = await _fetch_topo_graph_raw(client, address)
@@ -129,7 +159,7 @@ async def async_discover_devices(hass: HomeAssistant, client: AsyncClient) -> li
     graph = response.get("graph") if isinstance(response, dict) else None
     main_ip = _local_address(graph.get("ip")) if isinstance(graph, dict) else None
     if main_ip is None:
-        _LOGGER.debug("[MiWiFi] Discovery: topo_graph returned no local ip: %s", response)
+        _LOGGER.debug("[MiWiFi] Discovery: topo_graph returned no private ip: %s", response)
         return []
 
     devices: list[str] = []
@@ -139,7 +169,7 @@ async def async_discover_devices(hass: HomeAssistant, client: AsyncClient) -> li
 
     leafs = (graph or {}).get("leafs")
     if isinstance(leafs, list) and leafs:
-        devices = await async_prepare_leafs(client, devices, leafs)
+        devices = prepare_leafs(devices, leafs)
 
     _LOGGER.debug("[MiWiFi] Discovery found devices: %s", devices)
     return devices
@@ -162,13 +192,22 @@ def async_trigger_discovery(hass: HomeAssistant, discovered_devices: list[str]) 
         )
 
 
-async def async_prepare_leafs(client: AsyncClient, devices: list[str], leafs: list) -> list[str]:
-    for leaf in leafs:
-        if len(devices) >= MAX_DEVICES:
+def prepare_leafs(devices: list[str], leafs: list) -> list[str]:
+    """Add the nodes of a topology, each one followed by those below it."""
+    end = object()
+    levels = [iter(leafs)]
+    seen = 0
+    while levels and len(devices) < MAX_DEVICES:
+        if (leaf := next(levels[-1], end)) is end:
+            levels.pop()
+            continue
+        if seen >= MAX_LEAFS:
+            _LOGGER.debug("[MiWiFi] Discovery: over %s topology entries, ignoring the rest", MAX_LEAFS)
             break
+        seen += 1
+
         if not isinstance(leaf, dict) or not leaf.get("hardware"):
             continue
-
         leaf_ip = _local_address(leaf.get("ip"))
         if leaf_ip is None or leaf_ip in devices:
             continue
@@ -176,7 +215,7 @@ async def async_prepare_leafs(client: AsyncClient, devices: list[str], leafs: li
 
         sub = leaf.get("leafs")
         if isinstance(sub, list) and sub:
-            devices = await async_prepare_leafs(client, devices, sub)
+            levels.append(iter(sub))
 
     return devices
 
