@@ -98,6 +98,7 @@
           "independent_no_native_mesh_confirmed": "Confirmar que este grupo no contiene nodos Mesh nativos"
         },
         "data_description": {
+          "password": "Déjala vacía para conservar la contraseña actual.",
           "is_ap_mode": "En Mesh nativo, deja esta opción desactivada para usar la detección automática.",
           "stay_online": "Mantiene al cliente en casa durante estos segundos desde la última observación. Debe ser al menos escaneo + espera de solicitudes. Empieza con 60 s; una malla lenta puede necesitar más. Aumentarlo retrasa detectar una salida.",
           "scan_interval": "Tiempo entre consultas programadas. Las peticiones añaden tiempo: las lecturas reales pueden estar más separadas. Reducirlo aumenta la carga del router. El margen de presencia debe cubrir al nodo que informa más despacio.",

@@ -27,7 +27,6 @@
     "status_blocked": "BLOQUÉ",
     "status_unblocked": "DÉBLOQUÉ",
     "download_ready": "📦 Vos journaux sont prêts : <a href='{url}' target='_blank'>Cliquez pour télécharger</a>",
-    "calc_passwd_message": "🔐 Votre mot de passe est : <b>{passwd}</b>",
     "self_check_title": "Compatibilité du routeur échouée",
     "self_check_message": "🔍 Des méthodes incompatibles ont été détectées sur le routeur ({model}).",
     "suggest_unsupported_title": "Modèle non pris en charge détecté",

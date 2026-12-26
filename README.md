@@ -227,6 +227,43 @@ For mesh routing or counter problems, follow the [support capture guide](https:/
 and share only the anonymized `mesh_support` section publicly. The rest of a
 diagnostics download can contain device and network information.
 
+## Automatic discovery
+
+Discovery asks `miwifi.com`, `192.168.31.1` and `192.168.1.1` for the Mesh topology and
+offers the routers it lists. It contacts and offers private IPv4 addresses only
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`). Private does not mean the same subnet:
+an address reached through a VLAN or a VPN is accepted too. An oversized topology is
+ignored, and at most 32 routers are offered. A router that is not discovered can still
+be added by hand, with any address.
+
+## Default password of older models
+
+`miwifi.calc_passwd` calculates the default password of an older router from its serial
+number. Only an administrator can call it. It returns the password to the caller and
+does not write it in a notification, which every Home Assistant user could read.
+
+**Breaking change:** scripts and automations now have to ask for the answer with
+`response_variable`; without it the call fails. Before:
+
+```yaml
+- action: miwifi.calc_passwd
+  data:
+    device_id: YOUR_ROUTER_DEVICE_ID
+```
+
+After:
+
+```yaml
+- action: miwifi.calc_passwd
+  data:
+    device_id: YOUR_ROUTER_DEVICE_ID
+  response_variable: router
+# The password is now in {{ router.password }}
+```
+
+Do not send it to a persistent notification or store it in a helper: both are visible
+to every user. In Developer tools > Actions the answer appears below the button.
+
 ## Home Assistant compatibility
 
 The declared HACS minimum remains **Home Assistant 2025.8.0**. Current automated

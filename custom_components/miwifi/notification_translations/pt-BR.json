@@ -27,7 +27,6 @@
     "status_blocked": "BLOQUEADO",
     "status_unblocked": "DESBLOQUEADO",
     "download_ready": "📦 Logs prontos: <a href='{url}' target='_blank'>Clique para baixar</a>",
-    "calc_passwd_message": "🔐 Sua senha: <b>{passwd}</b>",
     "self_check_title": "Falha de compatibilidade do roteador",
     "self_check_message": "🔍 Métodos incompatíveis foram detectados no roteador ({model}).",
     "suggest_unsupported_title": "Modelo não suportado detectado",

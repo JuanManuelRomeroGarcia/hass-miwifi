@@ -12,7 +12,8 @@ import pytest
 import voluptuous as vol
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.const import CONF_DEVICE_ID
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import (
@@ -30,7 +31,6 @@ from custom_components.miwifi.const import (
     CONF_URI,
     DOMAIN,
     EVENT_TYPE_RESPONSE,
-    NAME,
     SERVICE_CALC_PASSWD,
     SERVICE_REQUEST,
     UPDATER,
@@ -81,17 +81,11 @@ async def setup_automation(hass, device_id, trigger_type):
 
 
 @pytest.mark.asyncio
-async def test_calc_passwd(hass: HomeAssistant) -> None:
+async def test_calc_passwd(hass: HomeAssistant, hass_read_only_user) -> None:
     """Test calc passwd.
 
     :param hass: HomeAssistant
     """
-
-    passwords = []
-
-    def pn_check(hass: HomeAssistant, message: str, title: str, notification_id=None) -> None:
-        if title == NAME:
-            passwords.append(message)
 
     with patch(
         "custom_components.miwifi.updater.LuciClient"
@@ -102,8 +96,8 @@ async def test_calc_passwd(hass: HomeAssistant) -> None:
     ), patch(
         "custom_components.miwifi.updater.asyncio.sleep", return_value=None
     ), patch(
-        "custom_components.miwifi.services.pn.async_create", side_effect=pn_check
-    ):
+        "homeassistant.components.persistent_notification.async_create"
+    ) as mock_notification:
 
 
         await async_mock_luci_client(mock_luci_client)
@@ -121,14 +115,27 @@ async def test_calc_passwd(hass: HomeAssistant) -> None:
 
         assert device is not None
 
-        await hass.services.async_call(
+        response = await hass.services.async_call(
             DOMAIN,
             SERVICE_CALC_PASSWD,
             target={CONF_DEVICE_ID: [device.id]},
             blocking=True,
+            return_response=True,
         )
 
-        assert passwords == ["🔐 Your password is: <b>0f2d9073</b>"]
+        assert response == {"password": "0f2d9073"}
+        # Every user can read a notification, administrator or not.
+        assert "0f2d9073" not in str(mock_notification.call_args_list)
+
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN,
+                SERVICE_CALC_PASSWD,
+                target={CONF_DEVICE_ID: [device.id]},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=hass_read_only_user.id),
+            )
 
 
 @pytest.mark.asyncio
@@ -164,6 +171,7 @@ async def test_calc_passwd_not_found_device(hass: HomeAssistant) -> None:
                 SERVICE_CALC_PASSWD,
                 target={CONF_DEVICE_ID: ["test"]},
                 blocking=True,
+                return_response=True,
             )
 
         assert str(error.value) == "Device test not found."
@@ -206,6 +214,7 @@ async def test_calc_passwd_unsupported_device(hass: HomeAssistant) -> None:
                 SERVICE_CALC_PASSWD,
                 target={CONF_DEVICE_ID: [device.id]},
                 blocking=True,
+                return_response=True,
             )
 
         assert (
@@ -257,6 +266,7 @@ async def test_calc_passwd_unsupported_device_with_integration(
                 SERVICE_CALC_PASSWD,
                 target={CONF_DEVICE_ID: [device.id]},
                 blocking=True,
+                return_response=True,
             )
 
         assert (
