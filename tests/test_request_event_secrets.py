@@ -66,3 +66,58 @@ async def test_other_values_are_unchanged():
         "device_id": "router", "type": "response", "uri": "misystem/led",
         "request": {"on": 1}, "response": response,
     }
+
+
+@pytest.mark.parametrize(
+    ("uri", "body", "secret"),
+    [
+        ("xqnetwork/set_wifi?wifiIndex=1&pwd=synthetic-secret", {}, "synthetic-secret"),
+        ("xqnetwork/set_wan?username=synthetic-user", {}, "synthetic-user"),
+        ("xqnetwork/set_wan?userName=synthetic%40user", {}, "synthetic@user"),
+        ("xqnetwork/set_wan", {"username": "synthetic-user"}, "synthetic-user"),
+        ("xqnetwork/set_wan", {"info": [{"password": SECRET}]}, SECRET),
+        ("xqnetwork/set_wan", {"pwd": 12345678}, "12345678"),
+    ],
+)
+async def test_request_credentials_echoed_in_the_answer_are_masked(uri, body, secret):
+    """A firmware can repeat what it was sent under a key that says nothing."""
+    response = {"code": 1523, "msg": f"cannot apply {secret} to wan", "info": {"tried": secret}}
+    before = copy.deepcopy((body, response))
+    event, sent = await request({"uri": uri, "body": body}, response)
+    assert event["response"] == {"code": 1523, "msg": "cannot apply *** to wan", "info": {"tried": "***"}}
+    assert secret not in json.dumps(event)
+    assert "synthetic%40user" not in event["uri"]
+    assert sent == (uri, body)
+    assert (body, response) == before
+
+
+async def test_answer_credentials_repeated_in_the_request_are_masked():
+    event, _ = await request(
+        {"uri": "misystem/echo?note=synthetic-secret", "body": {"note": "synthetic-secret"}},
+        {"code": 0, "password": "synthetic-secret"},
+    )
+    assert "synthetic-secret" not in json.dumps(event)
+    assert event["uri"] == "misystem/echo?note=***"
+
+
+@pytest.mark.parametrize("key", ["username", "user_name", "pwd", "token"])
+async def test_url_parameters_in_a_diagnostic_text_are_masked(key):
+    """The credential appears only in the text, so no other field reveals it."""
+    text = f"GET /api/set_wan?proto=pppoe&{key}=synthetic-value&mtu=1480 failed"
+    event, _ = await request({"uri": "misystem/log"}, {"code": 0, "log": [text]})
+    assert event["response"]["log"] == [f"GET /api/set_wan?proto=pppoe&{key}=***&mtu=1480 failed"]
+
+
+async def test_a_session_token_in_the_uri_is_masked_in_the_answer():
+    event, _ = await request(
+        {"uri": ";stok=synthetic-token/api/misystem/status"}, {"code": 0, "msg": "synthetic-token expired"}
+    )
+    assert event["uri"] == ";stok=***/api/misystem/status"
+    assert event["response"]["msg"] == "*** expired"
+
+
+async def test_numbers_are_not_mistaken_for_credentials():
+    """A flag under a credential key must not mask every equal number."""
+    response = {"code": 0, "token": 1, "text": "1 of 1 online", "count": 1}
+    event, _ = await request({"uri": "misystem/status", "body": {"key": 1}}, response)
+    assert event["response"] == {"code": 0, "token": "***", "text": "1 of 1 online", "count": 1}

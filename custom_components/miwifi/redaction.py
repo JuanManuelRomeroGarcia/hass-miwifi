@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote_plus, quote, quote_plus
+from urllib.parse import parse_qsl, unquote_plus, quote, quote_plus
 
 CREDENTIAL_FIELDS = frozenset({
     "password", "passwd", "pwd", "psswd", "pssswd",
@@ -98,13 +98,13 @@ _PATH_TOKEN = re.compile(
 )
 
 
-def redact_url_credentials(value, marker="REDACTED"):
+def redact_url_credentials(value, marker="REDACTED", extra_keys=()):
     """Remove credential values from URL parameters in exported text."""
 
     def replace_pair(match):
         key = unquote_plus(match.group(2))
 
-        if is_credential_key(key):
+        if is_credential_key(key) or normalize_key(key) in extra_keys:
             return f"{match.group(1)}{match.group(2)}={marker}"
 
         return match.group(0)
@@ -160,7 +160,7 @@ def _encoded_pattern(value):
     return "".join(parts)
 
 
-def credential_text_redactor(secrets=(), marker="REDACTED"):
+def credential_text_redactor(secrets=(), marker="REDACTED", extra_keys=()):
     """Build a reusable redactor for known credential strings."""
     variants = set()
 
@@ -187,7 +187,7 @@ def credential_text_redactor(secrets=(), marker="REDACTED"):
     )
 
     def text(item):
-        item = redact_url_credentials(item, marker)
+        item = redact_url_credentials(item, marker, extra_keys)
 
         if pattern:
             item = pattern.sub(lambda match: marker, item)
@@ -211,9 +211,9 @@ def unique_redacted_key(result, key):
     return f"{base}_{index}"
 
 
-def redact_echoes(value, secrets=(), marker="REDACTED"):
+def redact_echoes(value, secrets=(), marker="REDACTED", extra_keys=()):
     """Redact known credential echoes in exported keys and text."""
-    text = credential_text_redactor(secrets, marker)
+    text = credential_text_redactor(secrets, marker, extra_keys)
 
     def walk(item):
         if isinstance(item, dict):
@@ -239,3 +239,44 @@ def redact_echoes(value, secrets=(), marker="REDACTED"):
         return item
 
     return walk(value)
+
+
+def _collect_numeric_credentials(value, extra_keys, private=False):
+    """Collect credentials written as numbers, long enough to be recognizable."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from _collect_numeric_credentials(
+                child,
+                extra_keys,
+                private or is_credential_key(key) or normalize_key(key) in extra_keys,
+            )
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _collect_numeric_credentials(child, extra_keys, private)
+    elif private and isinstance(value, int) and len(str(value)) >= 6:
+        yield str(value)
+
+
+def redact_exchange(uri, request, response, marker="***", extra_keys=()):
+    """Return redacted copies of one router call, treated as a whole.
+
+    A credential found in any of the three parts is removed from all of them:
+    a firmware can repeat in its answer what the URI or the body carried.
+    """
+    parts = [request, response]
+    secrets = collect_credential_values(parts, extra_keys)
+    secrets.update(_collect_numeric_credentials(parts, extra_keys))
+    query = uri.partition("?")[2].partition("#")[0]
+    secrets.update(
+        value
+        for key, value in parse_qsl(query)
+        if is_credential_key(key) or normalize_key(key) in extra_keys
+    )
+    secrets.update(
+        unquote_plus(match.group()[len(match.group(1)):])
+        for match in _PATH_TOKEN.finditer(uri)
+    )
+    masked = redact_credentials(
+        [uri, *parts], marker, extra_keys, preserve_empty=True
+    )
+    return tuple(redact_echoes(masked, secrets, marker, extra_keys))
