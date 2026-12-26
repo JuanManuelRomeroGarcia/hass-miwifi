@@ -81,3 +81,12 @@ async def test_a_rejected_form_shows_only_what_was_typed(hass, typed, reason):
     assert STORED not in sent(result)
     assert ("typed" in sent(result)) == bool(typed)
     assert CONF_PASSWORD not in entry.options
+
+
+async def test_a_new_address_keeps_the_stored_password(hass):
+    """A router that moved to another address needs no password typed again."""
+    entry, form = await open_form(hass)
+    with patch(VERIFY, AsyncMock(return_value=(codes.OK, ""))) as verify:
+        await hass.config_entries.options.async_configure(form["flow_id"], {CONF_IP_ADDRESS: "192.0.2.2"})
+    assert verify.await_args.args[1:3] == ("192.0.2.2", STORED)
+    assert (entry.options[CONF_IP_ADDRESS], entry.options[CONF_PASSWORD]) == ("192.0.2.2", STORED)
