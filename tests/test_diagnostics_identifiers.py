@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from custom_components.miwifi.diagnostics import async_get_config_entry_diagnostics
+from custom_components.miwifi.diagnostics import (
+    _build_download as build_download,
+    async_get_config_entry_diagnostics,
+)
 
 MODULE = "custom_components.miwifi.diagnostics"
+HASS = SimpleNamespace(async_add_executor_job=asyncio.to_thread)
 SERIAL = "00000/TESTSERIAL1"
 ROUTER_MAC = "00:00:00:00:00:01"
 CLIENT_MAC = "00:00:00:00:00:02"
@@ -77,7 +83,7 @@ async def download(updater, cpe=False):
         patch(f"{MODULE}.build_mesh_support", return_value={"nodes": [{"mac": "mac_0123456789abcdef"}]}),
         patch(f"{MODULE}.async_get_integration", new=AsyncMock(return_value=SimpleNamespace(version="1.2.3"))),
     ):
-        return await async_get_config_entry_diagnostics(None, entry)
+        return await async_get_config_entry_diagnostics(HASS, entry)
 
 
 @pytest.mark.parametrize("cpe", [False, True])
@@ -139,3 +145,78 @@ async def test_the_updater_is_not_modified():
     before = copy.deepcopy((updater.data, updater.devices, updater.luci.diagnostics))
     await download(updater)
     assert (updater.data, updater.devices, updater.luci.diagnostics) == before
+
+
+def large_router(clients=500, answers=13):
+    """Return an updater whose download is a few megabytes."""
+    updater = router()
+    rows = [
+        {
+            "mac": f"00:00:00:01:{index >> 8:02X}:{index & 255:02X}",
+            "name": f"client {index}", "oname": f"client {index}",
+            "ip": [{"ip": f"192.168.{100 + (index >> 8)}.{index & 255}", "active": 1}],
+            "parent": ROUTER_MAC, "statistics": {"downspeed": str(index), "online": "1"},
+        }
+        for index in range(clients)
+    ]
+    updater.devices = {
+        row["mac"]: {"mac": row["mac"], "name": row["name"], "ip": row["ip"][0]["ip"],
+                     "router_mac": ROUTER_MAC, "entry_id": "entry-a", "signal": index % 100}
+        for index, row in enumerate(rows)
+    }
+    updater.luci.diagnostics = {
+        f"misystem/list_{number}": {"content": {"list": copy.deepcopy(rows)}} for number in range(answers)
+    }
+    updater.data["devices"] = clients
+    return updater
+
+
+async def test_a_large_download_keeps_aliases_and_counters():
+    updater = large_router()
+    result = await download(updater)
+    devices = list(result["devices"].values())
+    assert result["data"]["devices"] == len(devices) == 500
+    assert len({client["mac"] for client in devices}) == 500
+    assert len({client["name"] for client in devices}) == 500
+    assert len({client["ip"] for client in devices}) == 500
+    assert [client["signal"] for client in devices] == [index % 100 for index in range(500)]
+    assert len(result["requests"]) == 13
+    for answer in result["requests"].values():
+        rows = answer["content"]["list"]
+        assert [row["mac"] for row in rows] == [client["mac"] for client in devices]
+        assert [row["name"] for row in rows] == [client["name"] for client in devices]
+        assert [row["ip"][0]["ip"] for row in rows] == [client["ip"] for client in devices]
+        assert [row["statistics"]["downspeed"] for row in rows] == [str(index) for index in range(500)]
+    exported = json.dumps(result)
+    assert "00:00:00:01:" not in exported
+    assert '"client ' not in exported
+
+
+async def test_the_redaction_does_not_run_in_the_event_loop():
+    threads = []
+
+    def build(*args):
+        threads.append(threading.current_thread())
+        return build_download(*args)
+
+    with patch(f"{MODULE}._build_download", side_effect=build):
+        result = await download(router())
+    assert result["data"]["temperature"] == 51.0
+    assert len(threads) == 1
+    assert threads[0] is not threading.current_thread()
+
+
+async def test_a_poll_during_the_download_does_not_change_it():
+    """The updater goes on in the event loop while the executor works."""
+    updater = router()
+    expected = await download(updater)
+
+    def build(*args):
+        updater.data["nat_rules"]["ftype_1"].clear()
+        updater.data["temperature"] = 99.0
+        updater.devices.clear()
+        updater.luci.diagnostics["misystem/status"]["content"]["dev"].clear()
+        return build_download(*args)
+
+    with patch(f"{MODULE}._build_download", side_effect=build):
+        assert await download(updater) == expected
