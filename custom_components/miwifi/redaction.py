@@ -187,12 +187,12 @@ def credential_text_redactor(secrets=(), marker="REDACTED", extra_keys=()):
     )
 
     def text(item):
-        item = redact_url_credentials(item, marker, extra_keys)
-
+        # Known values first: the URL pass stops at a space or a quote, and the
+        # rest of a password that contains one would no longer be recognized.
         if pattern:
             item = pattern.sub(lambda match: marker, item)
 
-        return item
+        return redact_url_credentials(item, marker, extra_keys)
 
     return text
 
@@ -257,6 +257,34 @@ def _collect_numeric_credentials(value, extra_keys, private=False):
         yield str(value)
 
 
+def _mask_query(uri, marker, extra_keys):
+    """Mask whole parameter values, characters that need escaping included."""
+    path, mark, query = uri.partition("?")
+    pairs = []
+    for pair in query.split("&"):
+        key, equals, value = pair.partition("=")
+        normalized = unquote_plus(key)
+        if value and (
+            is_credential_key(normalized) or normalize_key(normalized) in extra_keys
+        ):
+            pair = f"{key}{equals}{marker}"
+        pairs.append(pair)
+    return path + mark + "&".join(pairs)
+
+
+def _mask_numbers(value, secrets, marker):
+    """Mask the numbers that repeat a known credential."""
+    if isinstance(value, dict):
+        return {
+            key: _mask_numbers(child, secrets, marker) for key, child in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return type(value)(_mask_numbers(child, secrets, marker) for child in value)
+    if type(value) is int and len(str(value)) >= 6 and str(value) in secrets:
+        return marker
+    return value
+
+
 def redact_exchange(uri, request, response, marker="***", extra_keys=()):
     """Return redacted copies of one router call, treated as a whole.
 
@@ -266,7 +294,8 @@ def redact_exchange(uri, request, response, marker="***", extra_keys=()):
     parts = [request, response]
     secrets = collect_credential_values(parts, extra_keys)
     secrets.update(_collect_numeric_credentials(parts, extra_keys))
-    query = uri.partition("?")[2].partition("#")[0]
+    # Not cut at a "#": in a password typed without escaping it is no fragment.
+    query = uri.partition("?")[2]
     secrets.update(
         value
         for key, value in parse_qsl(query)
@@ -277,6 +306,8 @@ def redact_exchange(uri, request, response, marker="***", extra_keys=()):
         for match in _PATH_TOKEN.finditer(uri)
     )
     masked = redact_credentials(
-        [uri, *parts], marker, extra_keys, preserve_empty=True
+        [_mask_query(uri, marker, extra_keys), *parts],
+        marker, extra_keys, preserve_empty=True,
     )
+    masked = _mask_numbers(masked, secrets, marker)
     return tuple(redact_echoes(masked, secrets, marker, extra_keys))

@@ -121,3 +121,20 @@ async def test_numbers_are_not_mistaken_for_credentials():
     response = {"code": 0, "token": 1, "text": "1 of 1 online", "count": 1}
     event, _ = await request({"uri": "misystem/status", "body": {"key": 1}}, response)
     assert event["response"] == {"code": 0, "token": "***", "text": "1 of 1 online", "count": 1}
+
+
+@pytest.mark.parametrize("secret", ["two words", 'quo"te', "it's", "<angle>", "ha#sh", "a=b"])
+async def test_an_unescaped_credential_in_the_uri_is_masked_whole(secret):
+    """What follows a character that should have been escaped is masked too."""
+    uri = f"xqnetwork/set_wifi?wifiIndex=1&pwd={secret}&on=1"
+    event, sent = await request({"uri": uri}, {"code": 0, "msg": f"set pwd={secret}, {uri}"})
+    assert sent[0] == uri
+    assert event["uri"] == "xqnetwork/set_wifi?wifiIndex=1&pwd=***&on=1"
+    assert event["response"]["msg"] == "set pwd=***, xqnetwork/set_wifi?wifiIndex=1&pwd=***&on=1"
+
+
+@pytest.mark.parametrize("sent_as", [12345678, "12345678"])
+async def test_a_credential_repeated_as_a_number_is_masked(sent_as):
+    response = {"code": 0, "tried": 12345678, "list": [12345678, 12345679], "on": True}
+    event, _ = await request({"uri": "xqnetwork/set_wifi", "body": {"pwd": sent_as}}, response)
+    assert event["response"] == {"code": 0, "tried": "***", "list": ["***", 12345679], "on": True}
