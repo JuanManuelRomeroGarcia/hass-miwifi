@@ -35,8 +35,11 @@ from .redaction import (
     CREDENTIAL_FIELDS,
     collect_credential_values,
     credential_keys,
+    is_credential_key,
+    normalize_key,
     redact_echoes,
 )
+from .router_dump import DumpRedactor
 
 TO_REDACT: Final = {
     CONF_PASSWORD,
@@ -50,7 +53,15 @@ TO_REDACT: Final = {
     "ipv4",
     "ssid",
     "pwd",
+    # The default root password of older models derives from the serial.
+    "sn",
+    "serial",
+    "device_hw_version",
 } | CREDENTIAL_FIELDS
+
+# The serial again, as normalize_key() spells it, to find where it is repeated.
+_SERIAL_KEYS: Final = frozenset({"sn", "serial", "devicehwversion"})
+_MARKER: Final = "**REDACTED**"
 
 # CPE payloads can contain subscriber IDs and nested IPv4/IPv6 addresses.
 CPE_REDACT: Final = TO_REDACT | {
@@ -105,6 +116,71 @@ def _redact_diagnostic(value, redactions):
     )
 
 
+class _IdentifierAliases(DumpRedactor):
+    """Alias names, MACs and IPs in data whose credentials are already redacted.
+
+    One instance serves a whole download, so a client keeps the same alias in
+    the config entry, the stored devices and the router answers.
+    """
+
+    def _find_secrets(self, value, private=False):
+        """Leave credentials to the redaction that ran before."""
+
+    def _walk(self, value, key=""):
+        normalized = normalize_key(key)
+        # Entry IDs are random and link clients to the entries that own them.
+        if (
+            value == _MARKER
+            or is_credential_key(key)
+            or normalized in {"entryid", "updaterentryid"}
+        ):
+            return value
+        # An entry's title is the user's, a firmware's contains the router name.
+        return super()._walk(value, "name" if normalized == "title" else key)
+
+
+def _snapshot(value):
+    """Copy the containers of plain data, so a poll cannot change it meanwhile.
+
+    The values are strings, numbers and the like: sharing them is safe, and
+    it makes this much faster than copy.deepcopy().
+    """
+    if isinstance(value, dict):
+        return {key: _snapshot(child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_snapshot(child) for child in value]
+    if isinstance(value, tuple):
+        return tuple(_snapshot(child) for child in value)
+    return value
+
+
+def _build_download(sources: dict, mesh_support: dict, is_cpe: bool) -> dict:
+    """Redact and alias a snapshot. Slow on a large one: runs in the executor."""
+    redactions = CPE_REDACT if is_cpe else TO_REDACT
+    _data = {}
+    for section, value in sources.items():
+        if section == "devices" and is_cpe:
+            _data[section] = _cpe_client_diagnostics(value)
+            continue
+        if section == "requests":
+            value = {
+                path.split("?", 1)[0]: (
+                    _MARKER
+                    if path.startswith(("xqdtcustom/", "xqmobile/"))
+                    else answer
+                )
+                for path, answer in value.items()
+            }
+        _data[section] = _redact_diagnostic(value, redactions)
+
+    secrets = collect_credential_values(list(sources.values()), _SERIAL_KEYS)
+    return {
+        **_IdentifierAliases().redact(redact_echoes(_data, secrets)),
+        # It has aliases of its own, stable for as long as HA runs.
+        "mesh_support": redact_echoes(mesh_support, secrets),
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> dict:
@@ -112,39 +188,25 @@ async def async_get_config_entry_diagnostics(
 
     updater = async_get_updater(hass, config_entry.entry_id)
     is_cpe = bool(updater and (_is_cb0401v2(updater) or is_cb0401v2(updater)))
-    redactions = CPE_REDACT if is_cpe else TO_REDACT
-    config_data = config_entry.as_dict()
-    credential_sources = [config_data]
-    _data: dict = {
-        "config_entry": _redact_diagnostic(config_data, redactions)
-    }
-    _data["mesh_support"] = build_mesh_support(hass, async_get_integrations(hass))
+    mesh_support = build_mesh_support(hass, async_get_integrations(hass))
     integration = await async_get_integration(hass, DOMAIN)
-    _data["mesh_support"]["versions"] = {
+    mesh_support["versions"] = {
         "home_assistant": HA_VERSION, "miwifi": integration.version,
     }
 
-    if _updater := updater:
-        if hasattr(_updater, "data"):
-            credential_sources.append(_updater.data)
-            _data["data"] = _redact_diagnostic(_updater.data, redactions)
+    # Taken in one go in the event loop, where the updater changes its data.
+    sources: dict = {"config_entry": _snapshot(config_entry.as_dict())}
+    if updater:
+        if hasattr(updater, "data"):
+            sources["data"] = _snapshot(updater.data)
+        if hasattr(updater, "devices"):
+            sources["devices"] = _snapshot(updater.devices)
+        if updater.luci.diagnostics:
+            sources["requests"] = _snapshot(updater.luci.diagnostics)
 
-        if hasattr(_updater, "devices"):
-            credential_sources.append(_updater.devices)
-            _data["devices"] = (_cpe_client_diagnostics(_updater.devices) if is_cpe
-                                else _redact_diagnostic(_updater.devices, redactions))
-
-        if len(_updater.luci.diagnostics) > 0:
-            credential_sources.append(_updater.luci.diagnostics)
-            _data["requests"] = _redact_diagnostic(
-                {path.split("?", 1)[0]: ("**REDACTED**" if path.split("?", 1)[0].startswith(
-                    ("xqdtcustom/", "xqmobile/")) else value)
-                 for path, value in _updater.luci.diagnostics.items()},
-                redactions,
-            )
-
-    secrets = collect_credential_values(credential_sources)
-    return redact_echoes(_data, secrets)
+    return await hass.async_add_executor_job(
+        _build_download, sources, mesh_support, is_cpe
+    )
 
 
 async def suggest_unsupported_issue(

@@ -1,5 +1,6 @@
 """Extended synthetic privacy and compatibility tests."""
 
+import asyncio
 import copy
 import json
 from types import SimpleNamespace
@@ -51,7 +52,9 @@ async def diagnostic_export(payload, config_data=None):
             ),
         ),
     ):
-        return await async_get_config_entry_diagnostics(None, entry)
+        return await async_get_config_entry_diagnostics(
+            SimpleNamespace(async_add_executor_job=asyncio.to_thread), entry
+        )
 
 
 async def export(surface, payload):

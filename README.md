@@ -225,7 +225,16 @@ If setup reports `Router {ip} not supported`, include that message and the route
 model in a [new issue](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/issues/new/choose).
 For mesh routing or counter problems, follow the [support capture guide](https://github.com/JuanManuelRomeroGarcia/hass-miwifi/wiki/Mesh-support-capture)
 and share only the anonymized `mesh_support` section publicly. The rest of a
-diagnostics download can contain device and network information.
+diagnostics download replaces client and router names, MAC and IP addresses with
+aliases and removes credentials and the serial number, but review it before sharing:
+it still describes your network, and a firmware can report details under other fields.
+
+The `miwifi_luci` event that `miwifi.request` fires masks passwords, tokens and user
+names, but two copies are out of its reach. Home Assistant records the data of every
+action call in its own `call_service` event, so a password written in `uri` or `body`
+is stored there as typed. Events recorded by earlier versions, and the backups that
+contain them, stay as they are: purge the recorder and delete old backups if they
+may hold credentials, and change those credentials if a copy was shared.
 
 ## Home Assistant compatibility
 

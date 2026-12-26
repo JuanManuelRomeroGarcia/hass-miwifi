@@ -19,7 +19,7 @@ from .helper import device_config_entry_ids, device_registry_rows, parse_last_ac
 from .purged_clients import get_purged_clients
 from .mac_replacement import get_mac_replacement
 from .router_dump import DumpRedactor, async_collect_reads
-from .redaction import is_credential_key, redact_url_credentials
+from .redaction import is_credential_key, redact_exchange, redact_url_credentials
 from homeassistant.loader import async_get_integration
 from homeassistant.const import __version__ as HA_VERSION
 
@@ -56,7 +56,12 @@ from .const import (
     DOMAIN
 )
 from .exceptions import LuciError
-from .updater import LuciUpdater, async_get_updater, async_get_integrations
+from .updater import (
+    LOG_SECRET_KEYS,
+    LuciUpdater,
+    async_get_integrations,
+    async_get_updater,
+)
 from .frontend import async_save_manual_main_mac, async_clear_manual_main_mac
 from .unsupported import (
     safe_call_with_support,
@@ -242,12 +247,16 @@ class MiWifiRequestServiceCall(MiWifiServiceCall):
             None,
         )
         if device is not None:
+            # The recorder stores events, and backups include its database.
+            safe_uri, safe_body, safe_response = redact_exchange(
+                uri, body, response, extra_keys=LOG_SECRET_KEYS
+            )
             self.hass.bus.async_fire(EVENT_LUCI, {
                 CONF_DEVICE_ID: device.id,
                 CONF_TYPE: EVENT_TYPE_RESPONSE,
-                CONF_URI: uri,
-                CONF_REQUEST: body,
-                CONF_RESPONSE: response,
+                CONF_URI: safe_uri,
+                CONF_REQUEST: safe_body,
+                CONF_RESPONSE: safe_response,
             })
 
 
