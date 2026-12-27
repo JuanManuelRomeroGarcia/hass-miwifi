@@ -34,19 +34,21 @@ def is_credential_key(key):
     } or bool(_SECRET_KEY.search(normalized))
 
 
-def credential_keys(value):
+def credential_keys(value, extra_keys=()):
     """Collect original credential keys for HA recursive redaction."""
     result = set()
 
     if isinstance(value, dict):
         for key, child in value.items():
-            if isinstance(key, str) and is_credential_key(key):
+            if isinstance(key, str) and (
+                is_credential_key(key) or normalize_key(key) in extra_keys
+            ):
                 result.add(key)
-            result.update(credential_keys(child))
+            result.update(credential_keys(child, extra_keys))
 
     elif isinstance(value, (list, tuple)):
         for child in value:
-            result.update(credential_keys(child))
+            result.update(credential_keys(child, extra_keys))
 
     return result
 

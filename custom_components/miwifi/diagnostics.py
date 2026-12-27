@@ -59,8 +59,9 @@ TO_REDACT: Final = {
     "device_hw_version",
 } | CREDENTIAL_FIELDS
 
-# The serial again, as normalize_key() spells it, to find where it is repeated.
-_SERIAL_KEYS: Final = frozenset({"sn", "serial", "devicehwversion"})
+# Private here besides the credentials, as normalize_key() spells them: masked
+# in fields and URL parameters, and wherever else their value is repeated.
+_PRIVATE_KEYS: Final = frozenset({"sn", "serial", "devicehwversion", "username"})
 _MARKER: Final = "**REDACTED**"
 
 # CPE payloads can contain subscriber IDs and nested IPv4/IPv6 addresses.
@@ -112,7 +113,7 @@ def _cpe_client_diagnostics(devices: dict) -> dict:
 def _redact_diagnostic(value, redactions):
     """Preserve HA redaction semantics and include vendor credential keys."""
     return async_redact_data(
-        value, redactions | credential_keys(value)
+        value, redactions | credential_keys(value, _PRIVATE_KEYS)
     )
 
 
@@ -173,11 +174,15 @@ def _build_download(sources: dict, mesh_support: dict, is_cpe: bool) -> dict:
             }
         _data[section] = _redact_diagnostic(value, redactions)
 
-    secrets = collect_credential_values(list(sources.values()), _SERIAL_KEYS)
+    secrets = collect_credential_values(list(sources.values()), _PRIVATE_KEYS)
     return {
-        **_IdentifierAliases().redact(redact_echoes(_data, secrets)),
+        **_IdentifierAliases().redact(
+            redact_echoes(_data, secrets, extra_keys=_PRIVATE_KEYS)
+        ),
         # It has aliases of its own, stable for as long as HA runs.
-        "mesh_support": redact_echoes(mesh_support, secrets),
+        "mesh_support": redact_echoes(
+            mesh_support, secrets, extra_keys=_PRIVATE_KEYS
+        ),
     }
 
 

@@ -70,7 +70,8 @@ def router():
     )
 
 
-async def download(updater, cpe=False):
+async def download(updater, cpe=False, mesh=None):
+    mesh = mesh or {"nodes": [{"mac": "mac_0123456789abcdef"}]}
     entry = SimpleNamespace(entry_id="entry-a", as_dict=lambda: {
         "entry_id": "entry-a", "title": "Our home router", "unique_id": "192.168.31.1",
         "data": {"ip_address": "192.168.31.1", "password": "router-secret", "timeout": 20},
@@ -80,7 +81,7 @@ async def download(updater, cpe=False):
         patch(f"{MODULE}._is_cb0401v2", return_value=cpe),
         patch(f"{MODULE}.is_cb0401v2", return_value=cpe),
         patch(f"{MODULE}.async_get_integrations", return_value={}),
-        patch(f"{MODULE}.build_mesh_support", return_value={"nodes": [{"mac": "mac_0123456789abcdef"}]}),
+        patch(f"{MODULE}.build_mesh_support", return_value=mesh),
         patch(f"{MODULE}.async_get_integration", new=AsyncMock(return_value=SimpleNamespace(version="1.2.3"))),
     ):
         return await async_get_config_entry_diagnostics(HASS, entry)
@@ -138,6 +139,53 @@ async def test_credential_markers_and_empty_values_are_kept():
     assert details == {"username": "", "password": "**REDACTED**"}
     assert result["config_entry"]["data"]["password"] == "**REDACTED**"
     assert result["data"]["topo_graph"]["graph"]["ssid"] == "**REDACTED**"
+
+
+@pytest.mark.parametrize("cpe", [False, True])
+@pytest.mark.parametrize("key", ["username", "user_name", "userName"])
+async def test_a_user_name_is_removed_wherever_it_is_repeated(key, cpe):
+    updater = router()
+    requests = updater.luci.diagnostics
+    requests["xqnetwork/wan_info"]["content"]["info"]["details"] = {
+        key: "synthetic+user@isp.example", "password": "synthetic-secret", "mtu": 1480,
+    }
+    requests["misystem/other"] = {
+        "message": "login of synthetic+user@isp.example failed",
+        "request": f"http://router.example/dial?{key}=synthetic%2Buser%40isp.example&retry=3",
+        # Not the value above: only the name of the parameter tells what it is.
+        "redirect": f"http://router.example/dial?{key}=another-user&retry=3",
+        "retries": 3,
+    }
+
+    result = await download(updater, cpe)
+
+    exported = json.dumps(result)
+    assert "synthetic" not in exported
+    assert "another-user" not in exported
+    details = result["requests"]["xqnetwork/wan_info"]["content"]["info"]["details"]
+    assert details == {key: "**REDACTED**", "password": "**REDACTED**", "mtu": 1480}
+    other = result["requests"]["misystem/other"]
+    assert other["message"] == "login of REDACTED failed"
+    assert other["request"].endswith(f"/dial?{key}=REDACTED&retry=3")
+    assert other["redirect"].endswith(f"/dial?{key}=REDACTED&retry=3")
+    assert other["retries"] == 3
+    assert result["data"]["temperature"] == 51.0
+    assert result["data"]["nat_rules"]["ftype_1"][0]["srcport"] == 8443
+
+
+async def test_a_user_name_is_removed_from_the_mesh_section():
+    updater = router()
+    details = updater.luci.diagnostics["xqnetwork/wan_info"]["content"]["info"]["details"]
+    details["username"] = "synthetic-user"
+    mesh = {
+        "note": "login of synthetic-user failed",
+        "url": "http://router.example/dial?user_name=another-user&retry=3",
+        "nodes": 2,
+    }
+    result = await download(updater, mesh=mesh)
+    assert result["mesh_support"]["note"] == "login of REDACTED failed"
+    assert result["mesh_support"]["url"].endswith("/dial?user_name=REDACTED&retry=3")
+    assert result["mesh_support"]["nodes"] == 2
 
 
 async def test_the_updater_is_not_modified():
