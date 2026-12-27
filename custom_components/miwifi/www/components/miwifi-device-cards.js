@@ -37,7 +37,7 @@ class MiWiFiDeviceCards extends LitElement {
     this._search = "";
     this._sort = "name";
     this._descending = false;
-    this._wanPending = new Set();
+    this._wanPending = new Map();
     this._wanError = "";
     this._renaming = null;
     this._renamePending = new Set();
@@ -559,17 +559,20 @@ class MiWiFiDeviceCards extends LitElement {
         <div class="device-info-wan">
           <span>${localize("wan_unblock_button")}</span>
           <ha-switch
-            .checked=${a.internet_blocked}
+            .checked=${this._wanChecked(device)}
             ?disabled=${!this.hass?.user?.is_admin || this._wanPending.has(device.entity_id)}
             aria-label=${localize("wan_access")}
             @change=${async (ev) => {
               const control = ev.target;
               await this._toggleWAN(device, control.checked);
-              control.checked = Boolean(this.hass?.states?.[device.entity_id]?.attributes?.internet_blocked ?? a.internet_blocked);
+              control.checked = this._wanChecked(device);
             }}
           ></ha-switch>
           <span>${localize("wan_block_button")}</span>
         </div>
+        ${this._wanPending.has(device.entity_id)
+          ? html`<div class="device-info" role="status">${localize("devices_wan_pending")}</div>`
+          : ""}
       </div>
     `;
   }
@@ -636,28 +639,66 @@ class MiWiFiDeviceCards extends LitElement {
     }
   }
 
+  _wanChecked(device) {
+    return this._wanPending.get(device.entity_id)?.checked
+      ?? Boolean(this.hass?.states?.[device.entity_id]?.attributes?.internet_blocked
+        ?? device.attributes?.internet_blocked);
+  }
+
+  _finishWAN(entityId, request) {
+    if (this._wanPending.get(entityId) !== request) return;
+    if (request.timer != null) clearTimeout(request.timer);
+    const pending = new Map(this._wanPending);
+    pending.delete(entityId);
+    this._wanPending = pending;
+  }
+
+  _confirmWAN(entityId, request) {
+    if (request.accepted && this.hass?.states?.[entityId]?.attributes?.internet_blocked === request.checked) {
+      this._finishWAN(entityId, request);
+      return true;
+    }
+    return false;
+  }
+
+  willUpdate(changed) {
+    if (changed.has("hass")) {
+      for (const [entityId, request] of this._wanPending) this._confirmWAN(entityId, request);
+    }
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    for (const [entityId, request] of this._wanPending) this._finishWAN(entityId, request);
+  }
+
   async _toggleWAN(device, checked) {
-    if (!this.hass?.user?.is_admin || !device?.entity_id || this._wanPending.has(device.entity_id)) return;
-    this._wanPending = new Set([...this._wanPending, device.entity_id]);
+    const entityId = device?.entity_id;
+    if (!this.hass?.user?.is_admin || !entityId || this._wanPending.has(entityId)) return;
+    const request = { checked, accepted: false, timer: null };
+    this._wanPending = new Map(this._wanPending).set(entityId, request);
     this._wanError = "";
     try {
-      if (!device?.entity_id) {
-        // eslint-disable-next-line no-console
-        console.warn("[MiWiFi] Missing entity_id for device:", device);
-        return;
-      }
-
       await this.hass.callService("miwifi", "block_device", {
-        entity_id: device.entity_id,
+        entity_id: entityId,
         allow: !checked,
       });
+      if (this._wanPending.get(entityId) !== request) return;
+      request.accepted = true;
+      // The service response can precede the authoritative HA state update.
+      if (!this._confirmWAN(entityId, request)) {
+        request.timer = setTimeout(() => {
+          if (this._wanPending.get(entityId) !== request) return;
+          this._finishWAN(entityId, request);
+          this._wanError = localize("devices_wan_unconfirmed");
+        }, 90000);
+      }
     } catch (err) {
+      if (this._wanPending.get(entityId) !== request) return;
+      this._finishWAN(entityId, request);
       this._wanError = localize("devices_wan_error");
       // eslint-disable-next-line no-console
       console.error("[MiWiFi] Failed toggling WAN:", err);
-    } finally {
-      this._wanPending = new Set([...this._wanPending].filter(id => id !== device.entity_id));
-      this.requestUpdate();
     }
   }
 

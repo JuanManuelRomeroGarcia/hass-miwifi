@@ -312,6 +312,8 @@
   "devices_table_hint": "Desliza horizontalmente para ver más columnas. Pulsa un encabezado para ordenar.",
   "devices_no_results": "No hay dispositivos que coincidan con esta vista.",
   "devices_wan_error": "No se pudo cambiar el acceso a Internet. Actualiza y comprueba el estado antes de reintentarlo.",
+  "devices_wan_pending": "Esperando confirmación…",
+  "devices_wan_unconfirmed": "No se ha confirmado el cambio de acceso a Internet. Comprueba el estado del dispositivo antes de volver a intentarlo.",
   "devices_rename": "Cambiar nombre",
   "devices_rename_placeholder": "Nombre (vacío restaura el original)",
   "devices_rename_error": "No se pudo cambiar el nombre del dispositivo. Comprueba que eres administrador e inténtalo de nuevo.",

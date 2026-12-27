@@ -312,6 +312,8 @@
   "devices_table_hint": "Scroll sideways to see more columns. Select a heading to sort.",
   "devices_no_results": "No devices match this view.",
   "devices_wan_error": "Could not change Internet access. Refresh and check the device state before retrying.",
+  "devices_wan_pending": "Waiting for confirmation…",
+  "devices_wan_unconfirmed": "Internet access change has not been confirmed. Check the current device state before retrying.",
   "devices_rename": "Rename",
   "devices_rename_placeholder": "Name (empty restores the original)",
   "devices_rename_error": "Could not rename the device. Check that you are an administrator and try again.",
