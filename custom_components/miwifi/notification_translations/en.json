@@ -27,7 +27,6 @@
     "status_blocked": "BLOCKED",
     "status_unblocked": "UNBLOCKED",
     "download_ready": "📦 Your logs are ready: <a href='{url}' target='_blank'>Click to download</a>",
-    "calc_passwd_message": "🔐 Your password is: <b>{passwd}</b>",
     "self_check_title": "Router Compatibility Failed",
     "self_check_message": "🔍 Incompatible methods detected on the router ({model}).",
     "suggest_unsupported_title": "Unsupported Model Detected",

@@ -93,6 +93,7 @@
           "is_ap_mode": "Forçar modo de ponto de acesso (ignorar endpoints WAN e de gateway)"
         },
         "data_description": {
+          "password": "Deixe em branco para manter a senha atual.",
           "is_ap_mode": "Em Mesh nativo, deixe esta opção desativada para usar a detecção automática.",
           "stay_online": "Mantém o cliente em casa por estes segundos após a última observação. Mínimo: intervalo de consulta + tempo limite. Comece com 60 s; uma rede mesh lenta pode precisar de mais. Valores maiores atrasam a detecção da saída.",
           "scan_interval": "Intervalo entre consultas programadas. As requisições acrescentam tempo. Intervalos menores aumentam a carga do roteador. Considere o nó mesh que informa mais lentamente.",

@@ -27,7 +27,6 @@
     "status_blocked": "ЗАБЛОКИРОВАНО",
     "status_unblocked": "РАЗБЛОКИРОВАНО",
     "download_ready": "📦 Логи готовы: <a href='{url}' target='_blank'>Скачать</a>",
-    "calc_passwd_message": "🔐 Ваш пароль: <b>{passwd}</b>",
     "self_check_title": "Проверка совместимости роутера не пройдена",
     "self_check_message": "🔍 Обнаружены несовместимые методы на роутере ({model}).",
     "suggest_unsupported_title": "Обнаружена неподдерживаемая модель",

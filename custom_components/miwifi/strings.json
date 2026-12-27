@@ -95,6 +95,7 @@
           "independent_no_native_mesh_confirmed": "Confirm this router group contains no native Mesh nodes"
         },
         "data_description": {
+          "password": "Leave empty to keep the current password.",
           "is_ap_mode": "For native Mesh, leave this off to use automatic detection.",
           "stay_online": "Keep a client home for this many seconds after its last observation. Must be at least scan interval + request timeout. Start with 60 s; slow meshes may need more. Larger values delay departure detection.",
           "scan_interval": "Time between scheduled polls. Requests add time, so actual readings may be farther apart. Lower values increase router load; allow enough presence time for the slowest reporting node.",

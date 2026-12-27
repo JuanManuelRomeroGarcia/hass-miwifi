@@ -93,6 +93,7 @@
           "is_ap_mode": "Access-Point-Modus erzwingen (WAN- und Gateway-Endpunkte überspringen)"
         },
         "data_description": {
+          "password": "Leer lassen, um das aktuelle Passwort beizubehalten.",
           "is_ap_mode": "Bei nativem Mesh für die automatische Erkennung deaktiviert lassen.",
           "stay_online": "Hält einen Client nach der letzten Beobachtung so viele Sekunden zu Hause. Mindestens Abfrageintervall + Anfragezeitlimit. Beginne mit 60 s; langsame Mesh-Netze brauchen eventuell mehr. Höhere Werte verzögern die Abwesenheitserkennung.",
           "scan_interval": "Abstand zwischen geplanten Abfragen. Anfragen benötigen zusätzliche Zeit. Kürzere Intervalle belasten den Router stärker. Berücksichtige den langsamsten meldenden Mesh-Knoten.",

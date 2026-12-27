@@ -27,7 +27,7 @@ apply_config:
 
 calc_passwd:
   name: Calculate passwd
-  description: Calculate default passwd.
+  description: Calculate the default password of an older router and return it as the response.
   fields:
     device_id:
       name: Router

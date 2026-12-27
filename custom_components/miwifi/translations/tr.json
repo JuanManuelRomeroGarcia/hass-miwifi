@@ -93,6 +93,7 @@
           "is_ap_mode": "Erişim noktası modunu zorla (WAN ve ağ geçidi uç noktalarını atla)"
         },
         "data_description": {
+          "password": "Mevcut parolayı korumak için boş bırakın.",
           "is_ap_mode": "Yerel Mesh ağında otomatik algılama için bu seçeneği kapalı bırakın.",
           "stay_online": "Son gözlemden sonra istemciyi bu süre boyunca evde tutar. En az tarama aralığı + istek zaman aşımı olmalıdır. 60 saniyeyle başlayın; yavaş mesh ağları daha fazlasını gerektirebilir. Büyük değerler ayrılma algılamasını geciktirir.",
           "scan_interval": "Planlanan sorgular arasındaki süre. İstekler ek zaman alır. Kısa aralıklar yönlendirici yükünü artırır. En yavaş bilgi veren mesh düğümünü hesaba katın.",
