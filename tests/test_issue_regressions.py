@@ -476,6 +476,8 @@ class RequestRoutingTests(unittest.IsolatedAsyncioTestCase):
             'CONF_URI': 'uri', 'CONF_BODY': 'body', 'CONF_DEVICE_ID': 'device_id',
             'CONF_TYPE': 'type', 'CONF_REQUEST': 'request', 'CONF_RESPONSE': 'response',
             'EVENT_LUCI': 'miwifi_luci', 'EVENT_TYPE_RESPONSE': 'response',
+            'LOG_SECRET_KEYS': frozenset(),
+            'redact_exchange': lambda uri, body, response, extra_keys: (uri, body, response),
         }
         load_function('helper.py', 'device_config_entry_ids', env)
         cls = load_class('services.py', 'MiWifiRequestServiceCall', env, drop_schema=True)

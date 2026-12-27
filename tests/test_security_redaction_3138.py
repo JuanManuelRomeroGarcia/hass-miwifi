@@ -1,5 +1,6 @@
 """Synthetic credential privacy regression tests."""
 
+import asyncio
 import copy
 import json
 from types import SimpleNamespace
@@ -63,7 +64,9 @@ async def export_diagnostics(requests):
             ),
         ),
     ):
-        return await async_get_config_entry_diagnostics(None, entry)
+        return await async_get_config_entry_diagnostics(
+            SimpleNamespace(async_add_executor_job=asyncio.to_thread), entry
+        )
 
 
 @pytest.mark.asyncio

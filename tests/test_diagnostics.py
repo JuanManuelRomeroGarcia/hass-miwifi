@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -22,6 +23,27 @@ from custom_components.miwifi.updater import LuciUpdater
 from tests.setup import async_setup, get_url
 
 _LOGGER = logging.getLogger(__name__)
+
+# The aliases DumpRedactor gives to names, MACs, IPv4 and IPv6 addresses.
+ALIAS = re.compile(
+    r"name_\d+|02:FE(:[0-9A-F]{2}){4}|198\.1[89]\.\d+\.\d+|2001:db8:ffff::[0-9a-f:]*"
+)
+
+
+def assert_only_identifiers_aliased(actual, expected) -> None:
+    """Check that nothing but an identifier's alias differs from the source."""
+
+    if isinstance(expected, dict):
+        assert len(actual) == len(expected)
+        for (key, value), (source_key, source) in zip(actual.items(), expected.items()):
+            assert key == source_key or ALIAS.fullmatch(key)
+            assert_only_identifiers_aliased(value, source)
+    elif isinstance(expected, (list, tuple)):
+        assert len(actual) == len(expected)
+        for value, source in zip(actual, expected):
+            assert_only_identifiers_aliased(value, source)
+    else:
+        assert actual == expected or ALIAS.fullmatch(actual)
 
 
 @pytest.fixture(autouse=True)
@@ -173,13 +195,18 @@ async def test_init(hass: HomeAssistant, httpx_mock: HTTPXMock) -> None:
             hass, config_entry
         )
 
-        assert diagnostics_data["config_entry"] == async_redact_data(
-            config_entry.as_dict(), TO_REDACT
+        assert_only_identifiers_aliased(
+            diagnostics_data["config_entry"],
+            async_redact_data(config_entry.as_dict(), TO_REDACT),
         )
-        assert diagnostics_data["data"] == async_redact_data(updater.data, TO_REDACT)
-        assert diagnostics_data["devices"] == async_redact_data(
-            updater.devices, TO_REDACT
+        assert_only_identifiers_aliased(
+            diagnostics_data["data"], async_redact_data(updater.data, TO_REDACT)
         )
-        assert diagnostics_data["requests"] == async_redact_data(
-            updater.luci.diagnostics, TO_REDACT
+        assert diagnostics_data["devices"]
+        assert_only_identifiers_aliased(
+            diagnostics_data["devices"], async_redact_data(updater.devices, TO_REDACT)
+        )
+        assert_only_identifiers_aliased(
+            diagnostics_data["requests"],
+            async_redact_data(updater.luci.diagnostics, TO_REDACT),
         )
