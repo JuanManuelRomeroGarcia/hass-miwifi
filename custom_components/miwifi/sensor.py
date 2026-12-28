@@ -516,6 +516,24 @@ MIWIFI_CPE_SENSORS: tuple[SensorEntityDescription, ...] = (
     ),
 )
 
+CPE_RADIO_QUALITY_SENSORS = tuple(
+    SensorEntityDescription(
+        key=key,
+        name=name,
+        icon="mdi:signal-variant",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH if unit == "dBm" else None,
+        native_unit_of_measurement=unit,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    )
+    for key, name, unit in (
+        ("mobile_rsrp_lte", "LTE RSRP", "dBm"),
+        ("mobile_snr_lte", "LTE SNR", "dB"),
+        ("mobile_rsrq_lte", "LTE RSRQ", "dB"),
+        ("mobile_rsrq_5g", "5G RSRQ", "dB"),
+    )
+)
+
 IPV6_SENSORS = tuple(
     SensorEntityDescription(key=f"mobile_ipv6_{key}", name=name, icon="mdi:ip-network",
                             entity_category=EntityCategory.DIAGNOSTIC)
@@ -1301,6 +1319,7 @@ async def _async_add_all_sensors_later(
     if is_cpe:
         descriptions.extend(MIWIFI_CPE_SENSORS)
     if is_cb0401v2(updater):
+        descriptions.extend(CPE_RADIO_QUALITY_SENSORS)
         entities.extend(MiWifiIPv6Sensor(f"{config_entry.entry_id}-{description.key}", description, updater)
                         for description in IPV6_SENSORS)
 
