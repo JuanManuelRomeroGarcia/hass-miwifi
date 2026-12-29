@@ -2699,6 +2699,11 @@ class LuciUpdater(DataUpdateCoordinator):
         retain_owner = not containment and self._retain_mesh_owner(
             device, cache.get(mac_u), loaded_integrations, is_from_parent
         )
+        if is_new and not retain_owner:
+            # The live tracker below can move the registry entry before platform setup.
+            from .update import MiWiFiNewDeviceNotifier
+
+            MiWiFiNewDeviceNotifier.previous_entry(self.hass, mac_u)
         tracker_missing = False
         try:
             if not retain_owner:
@@ -2734,25 +2739,12 @@ class LuciUpdater(DataUpdateCoordinator):
         if (
             not retain_owner
             and is_new
-            and action == DeviceAction.ADD
+            # SKIP avoids duplicating the global tracker, not this network's alert.
+            and action in (DeviceAction.ADD, DeviceAction.SKIP)
             and self.new_device_callback is not None
         ):
-            await self.hass.async_add_executor_job(_LOGGER.debug, "Found new device: %s", self.devices[device[ATTR_TRACKER_MAC]])
-
-            if ATTR_TRACKER_FIRST_SEEN not in self.devices[device[ATTR_TRACKER_MAC]]:
-                from homeassistant.helpers import entity_registry as er
-
-                mac_norm = str(device[ATTR_TRACKER_MAC]).strip().lower()
-                existing_entity = er.async_get(self.hass).async_get_entity_id(
-                    "device_tracker", DOMAIN, f"{DOMAIN}-{mac_norm}"
-                )
-                if not existing_entity:
-                    self.hass.async_create_task(
-                        self._async_notify_new_device(
-                            device.get("name", device[ATTR_TRACKER_MAC]),
-                            device[ATTR_TRACKER_MAC],
-                        )
-                    )
+            # Both normal and first_seen-less discoveries use the same history.
+            self._async_notify_new_device(self.devices[mac_u])
 
         elif action == DeviceAction.MOVE:
             await self.hass.async_add_executor_job(_LOGGER.debug, "Move device: %s", device[ATTR_TRACKER_MAC])
@@ -3892,24 +3884,13 @@ class LuciUpdater(DataUpdateCoordinator):
             return
 
                     
-    async def _async_notify_new_device(self, name: str, mac: str) -> None:
-        notifier = MiWiFiNotifier(self.hass)
-        translations = await notifier.get_translations()
+    @callback
+    def _async_notify_new_device(self, device: dict) -> None:
+        from .update import MiWiFiNewDeviceNotifier
 
-        notify_trans = translations.get("notifications", {})
-        title = notify_trans.get("new_device_title", "New Device Detected on MiWiFi")
-
-        message_template = notify_trans.get(
-            "new_device_message",
-            "📶 New device connected: {name} ({mac})"
-        )
-        message = message_template.replace("{name}", name).replace("{mac}", mac)
-
-        await notifier.notify(
-            message,
-            title=title,
-            notification_id=f"miwifi_new_{mac.replace(':', '_')}",
-        )
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        if entry is not None:
+            MiWiFiNewDeviceNotifier(self.hass).schedule(entry, self, device)
 
 
 @callback

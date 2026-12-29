@@ -613,32 +613,6 @@ async def async_setup_entry(
         finally:
             creating.discard(unique_id)
 
-        # Restored rows and any tracker already present in the entity registry
-        # are already known across restarts and mesh roaming.
-        if new_device.get(ATTR_TRACKER_IS_RESTORED) or existing_entity_id:
-            return
-
-        # New-device notifier (kept as you had it)
-        hass.data[DOMAIN].setdefault("notified_macs_store", {})
-
-        notified_store = hass.data[DOMAIN]["notified_macs_store"]
-        router_ip = updater.ip.replace(".", "_")
-        if router_ip not in notified_store:
-            from homeassistant.helpers.storage import Store
-
-            notified_store[router_ip] = Store(
-                hass, 1, f"{DOMAIN}/{router_ip}_notified_macs.json"
-            )
-
-        async def _notify() -> None:
-            notifier = MiWiFiNewDeviceNotifier(hass)
-            await notifier.async_notify_new_device(
-                router_ip, mac, new_device, notified_store
-            )
-
-        hass.async_create_task(_notify())
-
-
     # Independent AP containment manages its own tracker host on setup.
     from .ownership_containment import manager_for
 
@@ -646,6 +620,9 @@ async def async_setup_entry(
     cache = hass.data[DOMAIN].get("devices_cache", {})
     for device in updater.devices.values():
         mac = str(device.get(ATTR_TRACKER_MAC, "")).strip().upper()
+        # Initial observations precede dispatcher hookup, even with a live tracker elsewhere.
+        if mac and not device.get(ATTR_TRACKER_IS_RESTORED):
+            MiWiFiNewDeviceNotifier(hass).schedule(config_entry, updater, device)
         current = cache.get(mac)
         if (
             not containment

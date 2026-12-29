@@ -18,6 +18,8 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_IP_ADDRESS
+from homeassistant.helpers.storage import Store
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
@@ -28,6 +30,9 @@ from homeassistant.helpers import device_registry as dr
 
 
 from .const import (
+    ATTR_TRACKER_MAC,
+    CONF_IS_TRACK_DEVICES,
+    UPDATER,
     ATTR_MODEL,
     ATTR_STATE,
     ATTR_UPDATE_CURRENT_VERSION,
@@ -46,8 +51,8 @@ from .const import (
 from .entity import MiWifiEntity
 from .enum import Model
 from .exceptions import LuciError
-from .helper import device_config_entry_ids
-from .updater import LuciUpdater, async_get_updater
+from .helper import device_config_entry_ids, get_config_value
+from .updater import LuciUpdater, _find_leaf, async_get_integrations, async_get_updater
 
 PARALLEL_UPDATES = 0
 
@@ -212,27 +217,79 @@ class MiWiFiNewDeviceNotifier:
         self.hass = hass
         self.translator = MiWiFiNotifier(hass, domain=DOMAIN)
 
-    async def async_notify_new_device(self, router_ip: str, mac: str, new_device: dict, notified_store):
-        lock = (
-            self.hass.data.setdefault(DOMAIN, {})
-            .setdefault("notified_macs_locks", {})
-            .setdefault("mesh", asyncio.Lock())
-        )
-        mac_key = str(mac).strip().upper()
+    @staticmethod
+    def previous_entry(hass: HomeAssistant, mac: str) -> str | None:
+        """Remember the registry owner before the first live observation, including absence."""
+        origins = hass.data[DOMAIN].setdefault("notification_origins", {})
+        if mac not in origins:
+            registry = er.async_get(hass)
+            eid = registry.async_get_entity_id("device_tracker", DOMAIN, f"{DOMAIN}-{mac.lower()}")
+            entity = registry.async_get(eid) if eid else None
+            origins[mac] = entity.config_entry_id if entity else None
+        return origins[mac]
 
-        async with lock:
-            stored = await notified_store[router_ip].async_load() or {}
-            if mac_key in stored or mac in stored:
+    def schedule(self, entry: ConfigEntry, updater: LuciUpdater, device: dict) -> None:
+        if not get_config_value(entry, CONF_IS_TRACK_DEVICES, True):
+            return
+        mac = str(device[ATTR_TRACKER_MAC]).strip().upper()
+        registry = er.async_get(self.hass)
+        eid = registry.async_get_entity_id("device_tracker", DOMAIN, f"{DOMAIN}-{mac.lower()}")
+        entity = registry.async_get(eid) if eid else None
+        # Ownership can already have moved to this entry during the refresh.
+        if entity and entity.disabled:
+            return
+        previous = self.previous_entry(self.hass, mac)
+        if previous == entry.entry_id:
+            return
+        if previous:
+            owner = self.hass.config_entries.async_get_entry(previous)
+            if get_config_value(owner, CONF_IP_ADDRESS) in self._peers(updater.ip):
                 return
+        self.hass.async_create_task(self.async_notify_new_device(updater.ip, mac, dict(device)))
 
-            # Also check other mesh nodes' stores so roaming across nodes doesn't re-notify.
-            for other_ip, other_store in list(notified_store.items()):
-                if other_ip == router_ip:
-                    continue
-                other_stored = await other_store.async_load() or {}
-                if mac_key in other_stored or mac in other_stored:
-                    stored[mac_key] = True
-                    await notified_store[router_ip].async_save(stored)
+    def _peers(self, ip: str) -> set[str]:
+        """Only configured nodes explicitly listed in the same topology."""
+        configured = [
+            get_config_value(entry, CONF_IP_ADDRESS)
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        ]
+        peers = set()
+        for root, integration in async_get_integrations(self.hass).items():
+            topology = (integration[UPDATER].data or {}).get("topo_graph")
+            graph = topology.get("graph") if isinstance(topology, dict) else None
+            if not isinstance(graph, dict) or (root != ip and _find_leaf(graph, ip) is None):
+                continue
+            for other in configured:
+                if (isinstance(other, str) and other and other != ip
+                        and "/" not in other and "\\" not in other
+                        and (other == root or _find_leaf(graph, other) is not None)):
+                    peers.add(other)
+        return peers
+
+    async def async_notify_new_device(self, router_ip: str, mac: str, new_device: dict) -> None:
+        domain = self.hass.data[DOMAIN]
+        locks = domain.setdefault("notified_macs_locks", {})
+        stores = domain.setdefault("notified_macs_store", {})
+
+        def store(address: str) -> Store:
+            key = address.replace(".", "_")
+            if key not in stores:
+                stores[key] = Store(self.hass, 1, f"{DOMAIN}/{key}_notified_macs.json")
+            return stores[key]
+
+        def known(history: dict) -> bool:
+            return any(str(key).strip().upper() == mac for key in history)
+
+        # Serialize read/modify/write even for different clients in one store.
+        async with locks.setdefault("mesh", asyncio.Lock()):
+            local = store(router_ip)
+            stored = await local.async_load() or {}
+            if known(stored):
+                return
+            for peer in self._peers(router_ip):
+                if known(await store(peer).async_load() or {}):
+                    stored[mac] = True
+                    await local.async_save(stored)
                     return
 
             name = new_device.get("name", "Unknown")
@@ -272,8 +329,8 @@ class MiWiFiNewDeviceNotifier:
             await self.translator.notify(
                 message,
                 title=title,
-                notification_id=f"miwifi_new_device_{mac_key.replace(':', '_')}"
+                notification_id=f"miwifi_new_device_{router_ip.replace('.', '_')}_{mac.replace(':', '_')}"
             )
 
-            stored[mac_key] = True
-            await notified_store[router_ip].async_save(stored)
+            stored[mac] = True
+            await local.async_save(stored)
