@@ -28,9 +28,10 @@
           "enable_panel": "Kontrol panelini etkinleştir",
           "enable_device_sensors": "Cihaz sensörleri oluştur (istemciler)",
           "enable_port_probe": "Cihaz yapılandırma URL'si için bağlantı noktası sorgulamasını etkinleştir (80/443)",
-          "is_ap_mode": "Erişim noktası / mesh düğümü (WAN ve ağ geçidi uç noktalarını atla)"
+          "is_ap_mode": "Erişim noktası modunu zorla (WAN ve ağ geçidi uç noktalarını atla)"
         },
         "data_description": {
+          "is_ap_mode": "Yerel Mesh ağında otomatik algılama için bu seçeneği kapalı bırakın.",
           "stay_online": "Son gözlemden sonra istemciyi bu süre boyunca evde tutar. En az tarama aralığı + istek zaman aşımı olmalıdır. 60 saniyeyle başlayın; yavaş mesh ağları daha fazlasını gerektirebilir. Büyük değerler ayrılma algılamasını geciktirir.",
           "scan_interval": "Planlanan sorgular arasındaki süre. İstekler ek zaman alır. Kısa aralıklar yönlendirici yükünü artırır. En yavaş bilgi veren mesh düğümünü hesaba katın.",
           "timeout": "Yönlendiriciye yapılan bir isteğin bekleme süresi. Bazı sorgular daha kısa sınırlar kullanır. Tam bir sorgulama döngüsünün en uzun süresi veya evde kalma süresi değildir."
@@ -89,9 +90,10 @@
           "is_force_load": "Tekrarlayıcı modunda cihazları zorla yükle [PRO]",
           "enable_port_probe": "Cihaz yapılandırma URL'si için bağlantı noktası sorgulamasını etkinleştir (80/443)",
           "protocol": "Protokol",
-          "is_ap_mode": "Erişim noktası / mesh düğümü (WAN ve ağ geçidi uç noktalarını atla)"
+          "is_ap_mode": "Erişim noktası modunu zorla (WAN ve ağ geçidi uç noktalarını atla)"
         },
         "data_description": {
+          "is_ap_mode": "Yerel Mesh ağında otomatik algılama için bu seçeneği kapalı bırakın.",
           "stay_online": "Son gözlemden sonra istemciyi bu süre boyunca evde tutar. En az tarama aralığı + istek zaman aşımı olmalıdır. 60 saniyeyle başlayın; yavaş mesh ağları daha fazlasını gerektirebilir. Büyük değerler ayrılma algılamasını geciktirir.",
           "scan_interval": "Planlanan sorgular arasındaki süre. İstekler ek zaman alır. Kısa aralıklar yönlendirici yükünü artırır. En yavaş bilgi veren mesh düğümünü hesaba katın.",
           "timeout": "Yönlendiriciye yapılan bir isteğin bekleme süresi. Bazı sorgular daha kısa sınırlar kullanır. Tam bir sorgulama döngüsünün en uzun süresi veya evde kalma süresi değildir."

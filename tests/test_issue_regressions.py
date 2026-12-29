@@ -671,7 +671,7 @@ class ClientValuesWithoutDataTests(unittest.TestCase):
         load_function('updater.py', '_client_name', env)
         cls = load_class('updater.py', 'LuciUpdater', env, {'_build_device', '_mass_update_device'})
         self.updater = cls.__new__(cls)
-        self.updater.hass = SimpleNamespace()
+        self.updater.hass = SimpleNamespace(data={})
         self.updater._entry_id = 'leaf'
         self.updater._resolve_connection = lambda device: None
         self.updater.data = {'mac': '00:00:00:00:00:01'}

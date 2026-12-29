@@ -7,6 +7,7 @@ const REPOSITORY = "JuanManuelRomeroGarcia/hass-miwifi";
 
 export class MiwifiTopologia extends LitElement {
   static properties = {
+    counts: { type: Object },
     data: { type: Object },
     devices: { type: Array },
     nodes: { type: Array },
@@ -17,73 +18,23 @@ export class MiwifiTopologia extends LitElement {
     return (ip ?? "").toString().trim().replace(/\s+/g, "");
   }
 
-  _normalizeMac(mac) {
-    if (!mac) return "";
-    return String(mac).trim().toLowerCase();
-  }
-
-  _normalizeMacForEntity(mac) {
-    const m = this._normalizeMac(mac);
-    return m ? m.replace(/:/g, "_") : "";
-  }
-
-  _getSensorState(entityId) {
-    return this.hass?.states?.[entityId]?.state ?? "unavailable";
-  }
-
-  _safeNum(v) {
-    const n = Number(v);
-    return Number.isFinite(n) ? n : 0;
-  }
-
-  _getDevicesCountForRouterMac(macNorm) {
-    if (!macNorm) return 0;
-    const eid = `sensor.miwifi_${macNorm}_devices`;
-    return this._safeNum(this._getSensorState(eid));
-  }
-
-  /**
-   * Construye:
-   * - mainMacNorm (del topology MAIN)
-   * - mainGraph
-   * - meshByIp: ip -> { macNorm, graph }
-   */
   _getTopologyMaps() {
-    const states = Object.values(this.hass?.states || {});
-    const topoSensors = states.filter((s) =>
-      String(s?.entity_id || "").startsWith("sensor.miwifi_topology")
-    );
-
-    let mainGraph = null;
-
-    // 1) mainGraph
-    for (const s of topoSensors) {
-      const g = s?.attributes?.graph;
-      if (g?.is_main === true) {
-        mainGraph = g;
-        break;
-      }
-    }
-
-    // 2) mesh map by IP (topology sensors que NO son main)
+    let mainCount = "—";
     const meshByIp = new Map();
-
-    for (const s of topoSensors) {
-      const g = s?.attributes?.graph;
-      if (!g) continue;
-      if (g.is_main === true) continue;
-
-      const ip = this._cleanIp(g.ip);
-      const macNorm = this._normalizeMacForEntity(g.mac);
-
-      // clave principal: IP (que sí la tenemos en leafs)
-      if (ip && !meshByIp.has(ip)) {
-        meshByIp.set(ip, { macNorm, graph: g });
+    for (const sensor of Object.values(this.hass?.states || {})) {
+      if (!sensor.entity_id?.startsWith("sensor.miwifi_topology")) continue;
+      const graph = sensor.attributes?.graph;
+      if (!graph) continue;
+      const count = this.counts?.get(sensor.entity_id) ?? "—";
+      if (graph.is_main === true) {
+        if (graph === this.data) mainCount = count;
+        continue;
       }
+      const ip = this._cleanIp(graph.ip);
+      // A repeated address cannot identify a single leaf.
+      if (ip) meshByIp.set(ip, meshByIp.has(ip) ? "—" : count);
     }
-
-    const mainMacNorm = this._normalizeMacForEntity(mainGraph?.mac);
-    return { mainGraph, mainMacNorm, meshByIp };
+    return { mainCount, meshByIp };
   }
 
   render() {
@@ -95,10 +46,7 @@ export class MiwifiTopologia extends LitElement {
 
     const internetIcon = `/miwifi_static/assets/icon_internet.png`;
 
-    const { mainMacNorm, meshByIp } = this._getTopologyMaps();
-
-    // ✅ MAIN badge = sensor.miwifi_<mainMac>_devices
-    const mainCount = this._getDevicesCountForRouterMac(mainMacNorm);
+    const { mainCount, meshByIp } = this._getTopologyMaps();
 
     return html`
       <h2>${localize("topology_router_network")}</h2>
@@ -143,9 +91,7 @@ export class MiwifiTopologia extends LitElement {
 
     const nodeIp = this._cleanIp(node.ip);
 
-    // ✅ Leaf badge = buscar su topology (no-main) por IP -> sacar macNorm -> sensor.miwifi_<mac>_devices
-    const meshInfo = nodeIp ? meshByIp.get(nodeIp) : null;
-    const leafCount = meshInfo?.macNorm ? this._getDevicesCountForRouterMac(meshInfo.macNorm) : 0;
+    const leafCount = meshByIp.get(nodeIp) ?? "—";
 
     return html`
       <li>

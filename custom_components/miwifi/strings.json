@@ -26,9 +26,10 @@
           "enable_panel": "Enable control panel",
           "enable_device_sensors": "Create device sensors (clients)",
           "enable_port_probe": "Enable port probing (80/443) for device configuration URL",
-          "is_ap_mode": "Access point / mesh node (skip WAN and gateway endpoints)"
+          "is_ap_mode": "Force access point mode (skip WAN and gateway endpoints)"
         },
         "data_description": {
+          "is_ap_mode": "For native Mesh, leave this off to use automatic detection.",
           "stay_online": "Keep a client home for this many seconds after its last observation. Must be at least scan interval + request timeout. Start with 60 s; slow meshes may need more. Larger values delay departure detection.",
           "scan_interval": "Time between scheduled polls. Requests add time, so actual readings may be farther apart. Lower values increase router load; allow enough presence time for the slowest reporting node.",
           "timeout": "How long to wait for a router request. Some endpoints use shorter limits; this is not the maximum duration of a complete poll. It is separate from presence time."
@@ -86,7 +87,7 @@
           "wan_speed_unit": "WAN speed unit",
           "is_force_load": "Forced loading of devices in repeater mode [PRO]",
           "enable_port_probe": "Enable port probing (80/443) for device configuration URL",
-          "is_ap_mode": "Access point / mesh node (skip WAN and gateway endpoints)",
+          "is_ap_mode": "Force access point mode (skip WAN and gateway endpoints)",
           "independent_ap_primary": "Principal router for independent AP containment",
           "independent_ap_confirmed": "Confirm this is an independent AP (not native Mesh)",
           "independent_ap_parent_alias": "AP parent MAC reported by the principal",
@@ -94,6 +95,7 @@
           "independent_no_native_mesh_confirmed": "Confirm this router group contains no native Mesh nodes"
         },
         "data_description": {
+          "is_ap_mode": "For native Mesh, leave this off to use automatic detection.",
           "stay_online": "Keep a client home for this many seconds after its last observation. Must be at least scan interval + request timeout. Start with 60 s; slow meshes may need more. Larger values delay departure detection.",
           "scan_interval": "Time between scheduled polls. Requests add time, so actual readings may be farther apart. Lower values increase router load; allow enough presence time for the slowest reporting node.",
           "timeout": "How long to wait for a router request. Some endpoints use shorter limits; this is not the maximum duration of a complete poll. It is separate from presence time."
