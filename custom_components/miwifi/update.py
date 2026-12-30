@@ -245,6 +245,14 @@ class MiWiFiNewDeviceNotifier:
             owner = self.hass.config_entries.async_get_entry(previous)
             if get_config_value(owner, CONF_IP_ADDRESS) in self._peers(updater.ip):
                 return
+            from .ownership_containment import manager_for
+
+            containment = manager_for(self.hass, entry.entry_id)
+            if containment and previous in {
+                containment.principal,
+                *containment.aliases.values(),
+            }:
+                return
         self.hass.async_create_task(self.async_notify_new_device(updater.ip, mac, dict(device)))
 
     def _peers(self, ip: str) -> set[str]:

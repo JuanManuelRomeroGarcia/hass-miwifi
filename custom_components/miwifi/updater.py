@@ -2699,7 +2699,7 @@ class LuciUpdater(DataUpdateCoordinator):
         retain_owner = not containment and self._retain_mesh_owner(
             device, cache.get(mac_u), loaded_integrations, is_from_parent
         )
-        if is_new and not retain_owner:
+        if is_new and not retain_owner and self.new_device_callback is not None:
             # The live tracker below can move the registry entry before platform setup.
             from .update import MiWiFiNewDeviceNotifier
 
