@@ -373,13 +373,41 @@ def _reparent_client_device(
 
     # Remove now-empty rows before moving keep to the target entry, since an
     # existing target row with the same MAC would otherwise collide with it.
-    dropped = 0
-    for row in prunable_rows:
+    empty_rows = [
+        row
+        for row in prunable_rows
         if not er.async_entries_for_device(
             registry, row.id, include_disabled_entities=True
-        ):
-            dev_reg.async_remove_device(row.id)
-            dropped += 1
+        )
+    ]
+
+    # The tracker may already belong to a new device row (for example after
+    # restart). Preserve unambiguous user customizations of the duplicates
+    # before deleting them, without overwriting the kept row's settings or
+    # copying from rows shared with other integrations.
+    if empty_rows and keep_entries <= ours:
+        customizations = {}
+        for attribute in ("name_by_user", "area_id"):
+            if not getattr(keep, attribute, None):
+                values = {
+                    value for row in empty_rows
+                    if (value := getattr(row, attribute, None))
+                }
+                if len(values) == 1:
+                    customizations[attribute] = values.pop()
+        if not getattr(keep, "labels", None):
+            label_sets = {
+                frozenset(labels) for row in empty_rows
+                if (labels := getattr(row, "labels", None))
+            }
+            if len(label_sets) == 1:
+                customizations["labels"] = set(label_sets.pop())
+        if customizations:
+            dev_reg.async_update_device(keep.id, **customizations)
+
+    for row in empty_rows:
+        dev_reg.async_remove_device(row.id)
+    dropped = len(empty_rows)
 
     if row_moved or stale_links:
         _move_device_row(dev_reg, keep, entry_id, stale_links)
